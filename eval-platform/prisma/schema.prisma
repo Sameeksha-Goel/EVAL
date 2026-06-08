@@ -1,0 +1,397 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Firm {
+  id                 String     @id @default(cuid())
+  name               String
+  address            String?
+  city               String?
+  phone              String?
+  email              String?
+  logo_url           String?
+  valuer_name        String?
+  valuer_designation String?
+  valuer_reg_no      String?
+  ibbi_reg_no        String?
+  fiv_reg_no         String?
+  pan_number         String?
+  gstin              String?
+  created_at         DateTime   @default(now())
+  cases              Case[]
+  documents          Document[]
+  invoices           Invoice[]
+  users              User[]
+}
+
+model User {
+  id                     String           @id @default(cuid())
+  firm_id                String
+  name                   String
+  email                  String           @unique
+  password_hash          String
+  role                   Role
+  phone                  String?
+  is_active              Boolean          @default(true)
+  created_at             DateTime         @default(now())
+  assigned_cases_drafter Case[]           @relation("AssignedDrafter")
+  assigned_cases_field   Case[]           @relation("AssignedField")
+  assigned_cases_valuer  Case[]           @relation("AssignedValuer")
+  uploaded_documents     Document[]
+  verified_fields        ExtractedField[]
+  generated_reports      Report[]
+  uploaded_photos        SitePhoto[]
+  site_visits            SiteVisit[]
+  firm                   Firm             @relation(fields: [firm_id], references: [id])
+}
+
+model Case {
+  id                String            @id @default(cuid())
+  firm_id           String
+  case_number       String            @unique
+  case_type         CaseType
+  bank_name         String?
+  bank_branch       String?
+  bank_ref_number   String?
+  purpose_of_val    String?
+  property_address  String?
+  plot_number       String?
+  colony_name       String?
+  tehsil            String?
+  district          String?
+  state             String?
+  area_sqmt         Float?
+  area_unit         String?
+  property_type     String?
+  property_subtype  String?
+  latitude          Float?
+  longitude         Float?
+  owner_names       String[]
+  owner_fathers     String[]
+  owner_address     String?
+  purchaser_names   String[]
+  purchaser_fathers String[]
+  purchaser_mobile  String?
+  purchaser_address String?
+  date_received     DateTime?
+  date_inspection   DateTime?
+  date_valuation    DateTime?
+  date_submitted    DateTime?
+  status            CaseStatus        @default(received)
+  assigned_valuer   String?
+  assigned_drafter  String?
+  assigned_field    String?
+  nec_received      Boolean           @default(false)
+  nec_document_id   String?
+  notes             String?
+  created_at        DateTime          @default(now())
+  updated_at        DateTime          @updatedAt
+  drafter           User?             @relation("AssignedDrafter", fields: [assigned_drafter], references: [id])
+  field             User?             @relation("AssignedField", fields: [assigned_field], references: [id])
+  valuer            User?             @relation("AssignedValuer", fields: [assigned_valuer], references: [id])
+  firm              Firm              @relation(fields: [firm_id], references: [id])
+  documents         Document[]
+  extracted_fields  ExtractedField[]
+  invoices          Invoice[]
+  reports           Report[]
+  site_photos       SitePhoto[]
+  site_visits       SiteVisit[]
+  valuation_inputs  ValuationInput[]
+  valuation_results ValuationResult[]
+}
+
+model Document {
+  id               String           @id @default(cuid())
+  case_id          String
+  firm_id          String
+  document_type    DocumentType
+  file_name        String
+  file_url         String
+  file_size_bytes  Int?
+  mime_type        String?
+  page_count       Int?
+  ocr_status       OcrStatus        @default(pending)
+  ocr_started_at   DateTime?
+  ocr_completed_at DateTime?
+  ocr_error        String?
+  is_low_quality   Boolean          @default(false)
+  is_handwritten   Boolean          @default(false)
+  is_duplicate     Boolean          @default(false)
+  duplicate_of     String?
+  uploaded_by      String?
+  uploaded_at      DateTime         @default(now())
+  case             Case             @relation(fields: [case_id], references: [id])
+  firm             Firm             @relation(fields: [firm_id], references: [id])
+  uploader         User?            @relation(fields: [uploaded_by], references: [id])
+  extracted_fields ExtractedField[]
+}
+
+model ExtractedField {
+  id                 String           @id @default(cuid())
+  document_id        String
+  case_id            String
+  field_name         String
+  field_label        String?
+  field_value        String?
+  field_value_raw    String?
+  source_page        Int?
+  source_bbox        Json?
+  confidence         Confidence?
+  confidence_score   Float?
+  confidence_reason  String?
+  is_verified        Boolean          @default(false)
+  verified_value     String?
+  verified_by        String?
+  verified_at        DateTime?
+  was_corrected      Boolean          @default(false)
+  cross_check_status CrossCheckStatus @default(not_checked)
+  cross_check_notes  String?
+  created_at         DateTime         @default(now())
+  case               Case             @relation(fields: [case_id], references: [id])
+  document           Document         @relation(fields: [document_id], references: [id])
+  verifier           User?            @relation(fields: [verified_by], references: [id])
+}
+
+model SiteVisit {
+  id                  String          @id @default(cuid())
+  case_id             String
+  assigned_to         String?
+  scheduled_date      DateTime?
+  visited_at          DateTime?
+  gps_lat             Float?
+  gps_lng             Float?
+  gps_accuracy_m      Float?
+  locality_type       String?
+  surrounding_use     String?
+  flooding_risk       Boolean?
+  civic_distance_km   Float?
+  land_level          String?
+  plot_shape          String?
+  road_available      Boolean?
+  road_type           String?
+  road_width_over20ft Boolean?
+  is_landlocked       Boolean?
+  water_available     Boolean?
+  sewerage_available  Boolean?
+  power_available     Boolean?
+  is_corner_plot      Boolean?
+  occupancy_status    String?
+  boundary_north      String?
+  boundary_south      String?
+  boundary_east       String?
+  boundary_west       String?
+  dim_north_m         Float?
+  dim_south_m         Float?
+  dim_east_m          Float?
+  dim_west_m          Float?
+  dimensions_match    Boolean?
+  building_type       String?
+  construction_type   String?
+  year_built          Int?
+  floors_count        Int?
+  gf_height_m         Float?
+  ff_height_m         Float?
+  gf_plinth_sqmt      Float?
+  ff_plinth_sqmt      Float?
+  condition_exterior  String?
+  condition_interior  String?
+  future_life_yrs     Int?
+  wiring_type         String?
+  fittings_class      String?
+  wc_count            Int?
+  washbasin_count     Int?
+  water_pump          Boolean?
+  status              SiteVisitStatus @default(pending)
+  field_notes         String?
+  created_at          DateTime        @default(now())
+  completed_at        DateTime?
+  photos              SitePhoto[]
+  assignee            User?           @relation(fields: [assigned_to], references: [id])
+  case                Case            @relation(fields: [case_id], references: [id])
+}
+
+model SitePhoto {
+  id              String    @id @default(cuid())
+  site_visit_id   String
+  case_id         String
+  file_url        String
+  thumbnail_url   String?
+  file_size_bytes Int?
+  category        String?
+  caption         String?
+  photo_order     Int?
+  gps_lat         Float?
+  gps_lng         Float?
+  taken_at        DateTime?
+  uploaded_by     String?
+  uploaded_at     DateTime  @default(now())
+  case            Case      @relation(fields: [case_id], references: [id])
+  site_visit      SiteVisit @relation(fields: [site_visit_id], references: [id])
+  uploader        User?     @relation(fields: [uploaded_by], references: [id])
+}
+
+model ValuationInput {
+  id                       String   @id @default(cuid())
+  case_id                  String
+  land_circle_rate         Float?
+  circle_rate_ref          String?
+  construction_circle_rate Float?
+  construction_class       String?
+  adopted_land_rate        Float?
+  market_rate_basis        String?
+  comparable_ref           String?
+  gf_construction_rate     Float?
+  ff_construction_rate     Float?
+  boundary_wall_value      Float?
+  boundary_wall_desc       String?
+  extra_items              Json?
+  amenities                Json?
+  miscellaneous            Json?
+  final_fmv_override       Float?
+  valuer_notes             String?
+  entered_by               String?
+  created_at               DateTime @default(now())
+  updated_at               DateTime @updatedAt
+  case                     Case     @relation(fields: [case_id], references: [id])
+}
+
+model ValuationResult {
+  id                    String   @id @default(cuid())
+  case_id               String
+  circle_land_value     Float?
+  circle_building_value Float?
+  circle_boundary_value Float?
+  guideline_value       Float?
+  market_land_value     Float?
+  market_gf_value       Float?
+  market_ff_value       Float?
+  market_services_value Float?
+  total_market_value    Float?
+  fair_market_value     Float?
+  realisable_value      Float?
+  distress_value        Float?
+  calculation_inputs    Json?
+  calculated_at         DateTime @default(now())
+  case                  Case     @relation(fields: [case_id], references: [id])
+}
+
+model Report {
+  id                    String       @id @default(cuid())
+  case_id               String
+  version               Int          @default(1)
+  template_used         String?
+  status                ReportStatus @default(draft)
+  file_url              String?
+  file_url_pdf          String?
+  generated_at          DateTime?
+  generated_by          String?
+  revision_requested_at DateTime?
+  revision_reason       String?
+  revision_count        Int          @default(0)
+  submitted_at          DateTime?
+  submitted_to          String?
+  case                  Case         @relation(fields: [case_id], references: [id])
+  generator             User?        @relation(fields: [generated_by], references: [id])
+}
+
+model Invoice {
+  id             String        @id @default(cuid())
+  case_id        String
+  firm_id        String
+  invoice_number String        @unique
+  amount         Float?
+  gst_amount     Float?
+  total_amount   Float?
+  status         InvoiceStatus @default(draft)
+  issued_at      DateTime?
+  paid_at        DateTime?
+  payment_method String?
+  created_at     DateTime      @default(now())
+  case           Case          @relation(fields: [case_id], references: [id])
+  firm           Firm          @relation(fields: [firm_id], references: [id])
+}
+
+enum Role {
+  admin
+  valuer
+  drafter
+  field_staff
+}
+
+enum CaseStatus {
+  received
+  documents_pending
+  extraction_in_progress
+  extraction_review
+  site_visit_pending
+  site_visit_done
+  drafting
+  valuer_review
+  submitted
+  revision_requested
+  completed
+  invoiced
+}
+
+enum CaseType {
+  third_party_purchase
+  present_owner
+  small_house
+  old_house
+}
+
+enum DocumentType {
+  sale_deed
+  agreement_to_sale
+  map_certificate_written
+  map_certificate_digital
+  approved_map_drawing
+  site_visit_photos
+  nec
+  bank_letter
+  other
+}
+
+enum OcrStatus {
+  pending
+  processing
+  completed
+  failed
+}
+
+enum Confidence {
+  high
+  medium
+  low
+  unreadable
+}
+
+enum CrossCheckStatus {
+  not_checked
+  matched
+  mismatch
+  only_in_this_doc
+}
+
+enum ReportStatus {
+  draft
+  review
+  final
+  submitted
+}
+
+enum InvoiceStatus {
+  draft
+  sent
+  paid
+  cancelled
+}
+
+enum SiteVisitStatus {
+  pending
+  completed
+}
