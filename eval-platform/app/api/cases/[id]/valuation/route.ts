@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/db/prisma"
-import { calculateValuation } from "@/lib/reports/calculate"
+import { runValuation, toFlatResults } from "@/lib/valuation/adapter"
 
 export async function GET(
   _req: NextRequest,
@@ -87,6 +87,6 @@ export async function POST(
     await prisma.valuationInput.create({ data: inputData })
   }
 
-  const results = await calculateValuation(caseId)
-  return NextResponse.json({ results })
+  const result = await runValuation(caseId)
+  return NextResponse.json({ results: toFlatResults(result) })
 }

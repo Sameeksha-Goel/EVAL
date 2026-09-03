@@ -300,6 +300,8 @@ model ValuationInput {
   extra_items              Json?
   amenities                Json?
   miscellaneous            Json?
+  /// Section XIII services (compound wall, pavements, lift, ...). [{ description, value }]
+  services                 Json?
   valuer_notes             String?
   entered_by               String?
   created_at               DateTime @default(now())
