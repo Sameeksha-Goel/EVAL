@@ -33,6 +33,7 @@ export interface AdapterRows {
   netPlotAreaSqmt: Num
   areaSqmtFallback: Num
   vi: {
+    applied_land_circle_rate: Num
     baseLandCircleRate: Num
     land_circle_rate: Num
     circleRateAdjustments: unknown
@@ -68,8 +69,10 @@ export function toCalcInput(r: AdapterRows): CalcInput {
   const s = r.settings
   return {
     netPlotAreaSqmt: r.netPlotAreaSqmt ?? r.areaSqmtFallback ?? 0,
-    baseLandCircleRate: vi?.baseLandCircleRate ?? vi?.land_circle_rate ?? 0,
-    circleRateAdjustments: adjustments(vi?.circleRateAdjustments),
+    // circleRate.ts already applied road/park/lift into applied_land_circle_rate;
+    // when present it is final, so no further engine adjustment.
+    baseLandCircleRate: vi?.applied_land_circle_rate ?? vi?.baseLandCircleRate ?? vi?.land_circle_rate ?? 0,
+    circleRateAdjustments: vi?.applied_land_circle_rate != null ? [] : adjustments(vi?.circleRateAdjustments),
     constructionCircleRate: vi?.construction_circle_rate ?? 0,
     boundaryWallValue: vi?.boundary_wall_value ?? 0,
     adoptedLandRate: vi?.adopted_land_rate ?? 0,

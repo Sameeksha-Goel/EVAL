@@ -645,6 +645,14 @@ Phase 10 — Production (Chat 11)
 
 ---
 
+## Known Corrections
+
+- **Circle-rate +10% trigger unconfirmed:** father's notebook says the uplift is
+  for plots touching BOTH main + colony road, but both real reports (TDI City,
+  A.C. Brothers) apply +10% to single colony-road plots. Valuer to confirm
+  whether the trigger is "two roads" or "on a colony/internal road at all." The
+  rules engine is built correctly; only the trigger condition may need adjusting.
+
 ## Current Status
 
 [ Update this section every time you finish 

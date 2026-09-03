@@ -244,6 +244,11 @@ model SiteVisit {
   wc_count            Int?
   washbasin_count     Int?
   water_pump          Boolean?
+  // Phase 8.5 circle-rate drivers
+  faces_main_road     Boolean?
+  faces_colony_road   Boolean?
+  park_adjacent       Boolean?
+  has_lift            Boolean?
   status              SiteVisitStatus @default(pending)
   field_notes         String?
   created_at          DateTime        @default(now())
@@ -302,6 +307,18 @@ model ValuationInput {
   miscellaneous            Json?
   /// Section XIII services (compound wall, pavements, lift, ...). [{ description, value }]
   services                 Json?
+  // Phase 8.5 circle-rate rule params (see lib/valuation/circleRate.ts)
+  applied_land_circle_rate       Decimal? @db.Decimal(14, 2)
+  circle_rate_road_basis         String?  // "main" | "colony" | "both"
+  internal_road_uplift_pct       Decimal? @default(10) @db.Decimal(6, 3)
+  park_uplift_pct                Decimal? @default(10) @db.Decimal(6, 3)
+  lift_rate_add                  Decimal? @db.Decimal(14, 2)
+  construction_circle_class      String?
+  construction_circle_multiplier Decimal? @default(1.5) @db.Decimal(6, 3)
+  /// TODO: plug in the exact igrsup depreciation formula once the valuer
+  /// provides it. Until then this is a valuer-forced override (wins over any
+  /// computed depreciation — precedence implemented in step 5).
+  depreciation_override          Decimal? @db.Decimal(14, 2)
   valuer_notes             String?
   entered_by               String?
   created_at               DateTime @default(now())
