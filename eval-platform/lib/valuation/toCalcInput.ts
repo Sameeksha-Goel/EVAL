@@ -32,6 +32,7 @@ function adjustments(json: unknown): { reason: string; pct: number }[] {
 export interface AdapterRows {
   netPlotAreaSqmt: Num
   areaSqmtFallback: Num
+  propertyNature: string | null
   vi: {
     applied_land_circle_rate: Num
     baseLandCircleRate: Num
@@ -46,6 +47,7 @@ export interface AdapterRows {
     services: unknown
     realisable_pct: Num
     distress_pct: Num
+    depreciation_override: Num
   } | null
   floors: {
     floorLabel: string
@@ -60,6 +62,8 @@ export interface AdapterRows {
     buildingTotalLifeYears: number
     guidelineRounding: string
     fmvRounding: string
+    defaultRccRateResidential: Num
+    defaultRccRateOther: Num
   } | null
 }
 
@@ -67,6 +71,11 @@ export interface AdapterRows {
 export function toCalcInput(r: AdapterRows): CalcInput {
   const vi = r.vi
   const s = r.settings
+  // Per-floor replacement rate default by property nature (firm setting -> hard default).
+  const rccDefault =
+    r.propertyNature === "residential"
+      ? (s?.defaultRccRateResidential ?? 18000)
+      : (s?.defaultRccRateOther ?? 17000)
   return {
     netPlotAreaSqmt: r.netPlotAreaSqmt ?? r.areaSqmtFallback ?? 0,
     // circleRate.ts already applied road/park/lift into applied_land_circle_rate;
@@ -79,8 +88,10 @@ export function toCalcInput(r: AdapterRows): CalcInput {
     floors: r.floors.map((f) => ({
       floorLabel: f.floorLabel,
       plinthAreaSqmt: f.plinthAreaSqmt ?? 0,
-      replacementRate: f.replacementRate ?? 0,
-      depreciationPct: f.depreciationPct ?? 0,
+      replacementRate: f.replacementRate ?? rccDefault,
+      // Depreciation precedence: valuer override -> per-floor entry -> NONE.
+      // The igrsup formula is not yet available; no depreciation is invented.
+      depreciationPct: vi?.depreciation_override ?? f.depreciationPct ?? 0,
       ageYears: f.ageYears ?? null,
     })),
     extraItems: items(vi?.extra_items),

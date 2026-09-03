@@ -319,6 +319,8 @@ model ValuationInput {
   /// provides it. Until then this is a valuer-forced override (wins over any
   /// computed depreciation — precedence implemented in step 5).
   depreciation_override          Decimal? @db.Decimal(14, 2)
+  /// Drives the report marketability found/not-found branch (step 9).
+  comparable_found               Boolean?
   valuer_notes             String?
   entered_by               String?
   created_at               DateTime @default(now())

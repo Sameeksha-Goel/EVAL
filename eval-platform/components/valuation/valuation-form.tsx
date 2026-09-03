@@ -18,6 +18,7 @@ interface FormState {
   gf_construction_rate: string
   ff_construction_rate: string
   boundary_wall_value: string
+  depreciation_override: string
 }
 
 interface ResultsDisplay {
@@ -55,6 +56,8 @@ interface InitialInputs {
   gf_construction_rate: number | null
   ff_construction_rate: number | null
   boundary_wall_value: number | null
+  depreciation_override: number | null
+  comparable_found: boolean | null
   extra_items: unknown
   amenities: unknown
   miscellaneous: unknown
@@ -220,6 +223,7 @@ export function ValuationForm({
     gf_construction_rate: toStr(initialInputs?.gf_construction_rate),
     ff_construction_rate: toStr(initialInputs?.ff_construction_rate),
     boundary_wall_value: toStr(initialInputs?.boundary_wall_value),
+    depreciation_override: toStr(initialInputs?.depreciation_override),
   })
 
   const [extraItems, setExtraItems] = useState<LineItem[]>(
@@ -232,6 +236,9 @@ export function ValuationForm({
     () => parseItems(initialInputs?.miscellaneous)
   )
 
+  const [comparableFound, setComparableFound] = useState<boolean>(
+    initialInputs?.comparable_found ?? false
+  )
   const [results, setResults] = useState<ResultsDisplay | null>(initialResults)
   const [calculating, setCalculating] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -259,6 +266,8 @@ export function ValuationForm({
         gf_construction_rate: parseNum(form.gf_construction_rate),
         ff_construction_rate: parseNum(form.ff_construction_rate),
         boundary_wall_value: parseNum(form.boundary_wall_value),
+        depreciation_override: parseNum(form.depreciation_override),
+        comparable_found: comparableFound,
         extra_items: extraItems.map((i) => ({
           description: i.description,
           value: parseFloat(i.value) || 0,
@@ -353,6 +362,11 @@ export function ValuationForm({
           {numInput("Ground floor construction rate per Sq. Mt.", form.gf_construction_rate, (v) => set("gf_construction_rate", v), "₹/Sq.Mt.")}
           {numInput("First floor construction rate per Sq. Mt.", form.ff_construction_rate, (v) => set("ff_construction_rate", v), "₹/Sq.Mt.")}
           {numInput("Boundary wall value", form.boundary_wall_value, (v) => set("boundary_wall_value", v), "₹")}
+          {numInput("Depreciation override (%)", form.depreciation_override, (v) => set("depreciation_override", v), "blank = none applied")}
+          <label className="flex items-center gap-2 text-xs font-medium text-gray-600 mt-1">
+            <input type="checkbox" checked={comparableFound} onChange={(e) => setComparableFound(e.target.checked)} className="h-4 w-4" />
+            Comparable sale found (drives report marketability section)
+          </label>
         </div>
       </div>
 

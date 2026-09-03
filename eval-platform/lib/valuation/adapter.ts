@@ -48,6 +48,7 @@ export async function runValuation(caseId: string): Promise<CalcResult> {
   const input = toCalcInput({
     netPlotAreaSqmt: c.netPlotAreaSqmt,
     areaSqmtFallback: c.area_sqmt,
+    propertyNature: c.property_nature,
     vi: vi as AdapterRows["vi"],
     floors,
     settings: c.firm.settings,

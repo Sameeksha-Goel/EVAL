@@ -74,6 +74,8 @@ export async function POST(
     ff_construction_rate: body.ff_construction_rate ?? null,
     boundary_wall_value: body.boundary_wall_value ?? null,
     boundary_wall_desc: body.boundary_wall_desc ?? null,
+    depreciation_override: body.depreciation_override ?? null,
+    comparable_found: body.comparable_found ?? null,
     extra_items: body.extra_items ?? [],
     amenities: body.amenities ?? [],
     miscellaneous: body.miscellaneous ?? [],

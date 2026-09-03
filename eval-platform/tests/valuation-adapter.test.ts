@@ -11,7 +11,9 @@ import { valuate } from "@/lib/valuation/engine"
 const ROWS: AdapterRows = {
   netPlotAreaSqmt: "7784.62",
   areaSqmtFallback: null,
+  propertyNature: null,
   vi: {
+    applied_land_circle_rate: null,
     baseLandCircleRate: "30000",
     land_circle_rate: null,
     circleRateAdjustments: [{ reason: "colony road", pct: 10 }],
@@ -28,6 +30,7 @@ const ROWS: AdapterRows = {
     ],
     realisable_pct: null,
     distress_pct: null,
+    depreciation_override: null,
   },
   floors: [
     { floorLabel: "Basement", plinthAreaSqmt: "2908.03", ageYears: 22, replacementRate: "15000", depreciationPct: "10" },
@@ -38,6 +41,7 @@ const ROWS: AdapterRows = {
   settings: {
     realisablePct: "85", distressPct: "75", buildingTotalLifeYears: 75,
     guidelineRounding: "nearest_thousand", fmvRounding: "down_to_lakh",
+    defaultRccRateResidential: 18000, defaultRccRateOther: 17000,
   },
 }
 
@@ -61,4 +65,42 @@ test("adapter: per-case realisable_pct override wins over firm setting (E-22 use
   const r = valuate(toCalcInput(withOverride))
   // 421400000 x 90%
   assert.equal(r.market.realisableValue.toString(), "379260000")
+})
+
+test("step 5: replacement rate defaults by property nature when floor rate absent", () => {
+  const rows: AdapterRows = {
+    ...ROWS, propertyNature: "residential",
+    floors: [{ floorLabel: "G.F.", plinthAreaSqmt: "100", ageYears: 0, replacementRate: null, depreciationPct: "0" }],
+  }
+  const r = valuate(toCalcInput(rows))
+  // 100 × 18000 (residential firm default), no depreciation
+  assert.equal(r.market.floors[0].replacementRate.toString(), "18000")
+  assert.equal(r.market.floors[0].netValue.toString(), "1800000")
+})
+
+test("step 5: non-residential uses the other RCC default", () => {
+  const rows: AdapterRows = {
+    ...ROWS, propertyNature: "industrial",
+    floors: [{ floorLabel: "G.F.", plinthAreaSqmt: "100", ageYears: 0, replacementRate: null, depreciationPct: "0" }],
+  }
+  assert.equal(valuate(toCalcInput(rows)).market.floors[0].replacementRate.toString(), "17000")
+})
+
+test("step 5: depreciation override wins over per-floor entry; no auto formula", () => {
+  const withOverride: AdapterRows = {
+    ...ROWS, vi: { ...ROWS.vi!, depreciation_override: 20 },
+  }
+  // every floor now depreciates 20% regardless of its own 10%
+  for (const f of valuate(toCalcInput(withOverride)).market.floors)
+    assert.equal(f.depreciationPct.toString(), "20")
+})
+
+test("step 5: no override + zero entry => zero depreciation (never auto)", () => {
+  const rows: AdapterRows = {
+    ...ROWS,
+    floors: [{ floorLabel: "G.F.", plinthAreaSqmt: "100", ageYears: 50, replacementRate: "10000", depreciationPct: "0" }],
+  }
+  const f = valuate(toCalcInput(rows)).market.floors[0]
+  assert.equal(f.depreciation.toString(), "0")          // not auto-depreciated despite age 50
+  assert.ok(f.suggestedDepreciationPct !== null)          // suggestion still shown (display only)
 })
