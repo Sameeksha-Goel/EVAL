@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/db/prisma"
+import { Prisma } from "@prisma/client"
+import { toSqmt } from "@/lib/units"
 
 export async function GET() {
   const session = await auth()
@@ -32,6 +34,34 @@ export async function POST(req: NextRequest) {
         .filter(Boolean)
     : []
 
+  // Agricultural cases: repeatable khasra parcels (reuses LandParcel). Net area
+  // = SUM(parcel sqmt) - road widening. Non-agri cases keep area_sqmt from extraction.
+  const isAgri = body.property_nature === "agricultural"
+  const khasraLines: { khasra_no?: string; area_acres?: string | number }[] =
+    isAgri && Array.isArray(body.khasra_lines) ? body.khasra_lines : []
+  const parcels = khasraLines
+    .filter((k) => k.area_acres != null && `${k.area_acres}`.trim() !== "")
+    .map((k, i) => ({
+      khasraNo: k.khasra_no?.trim() || null,
+      areaValue: `${k.area_acres}`,
+      areaUnit: "acre" as const,
+      areaSqmt: toSqmt(`${k.area_acres}`, "acre").toFixed(4),
+      sortOrder: i,
+    }))
+  let agriData: Record<string, unknown> = {}
+  if (parcels.length) {
+    const total = parcels.reduce((s, p) => s.plus(p.areaSqmt), new Prisma.Decimal(0))
+    const roadWidening = body.road_widening_acres
+      ? toSqmt(`${body.road_widening_acres}`, "acre").toFixed(4)
+      : "0"
+    agriData = {
+      landParcels: { create: parcels },
+      totalPlotAreaSqmt: total.toFixed(4),
+      roadWideningDeductionSqmt: roadWidening,
+      netPlotAreaSqmt: total.minus(roadWidening).toFixed(4),
+    }
+  }
+
   const newCase = await prisma.case.create({
     data: {
       firm_id: session.user.firm_id,
@@ -50,6 +80,7 @@ export async function POST(req: NextRequest) {
       district: body.district || null,
       state: body.state || null,
       owner_names,
+      ...agriData,
       status: "received",
       date_received: body.date_received ? new Date(body.date_received) : null,
     },

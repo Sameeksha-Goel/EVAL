@@ -37,6 +37,7 @@ export default function NewCasePage() {
     purpose_of_valuation: "housing_loan",
     ownership_situation: "present_owner",
     property_nature: "residential",
+    road_widening_acres: "",
     bank_name: "",
     bank_branch: "",
     bank_ref_number: "",
@@ -55,6 +56,20 @@ export default function NewCasePage() {
     setForm((prev) => ({ ...prev, [field]: value }))
   }
 
+  const isAgri = form.property_nature === "agricultural"
+  const [khasra, setKhasra] = useState<{ khasra_no: string; area_acres: string }[]>([
+    { khasra_no: "", area_acres: "" },
+  ])
+  function setKhasraRow(i: number, field: "khasra_no" | "area_acres", value: string) {
+    setKhasra((rows) => rows.map((r, idx) => (idx === i ? { ...r, [field]: value } : r)))
+  }
+  function addKhasra() {
+    setKhasra((rows) => [...rows, { khasra_no: "", area_acres: "" }])
+  }
+  function removeKhasra(i: number) {
+    setKhasra((rows) => (rows.length > 1 ? rows.filter((_, idx) => idx !== i) : rows))
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setLoading(true)
@@ -64,7 +79,7 @@ export default function NewCasePage() {
       const res = await fetch("/api/cases", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, khasra_lines: isAgri ? khasra : [] }),
       })
 
       if (!res.ok) {
@@ -235,6 +250,59 @@ export default function NewCasePage() {
             </div>
           </CardContent>
         </Card>
+
+        {isAgri && (
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm font-semibold">Land Parcels (Khasra)</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {khasra.map((row, i) => (
+                <div key={i} className="flex gap-2 items-end">
+                  <div className="flex-1 space-y-1.5">
+                    <Label htmlFor={`khasra_no_${i}`}>Khasra No.</Label>
+                    <Input
+                      id={`khasra_no_${i}`}
+                      value={row.khasra_no}
+                      onChange={(e) => setKhasraRow(i, "khasra_no", e.target.value)}
+                    />
+                  </div>
+                  <div className="w-32 space-y-1.5">
+                    <Label htmlFor={`area_acres_${i}`}>Area (acres)</Label>
+                    <Input
+                      id={`area_acres_${i}`}
+                      type="number"
+                      step="any"
+                      value={row.area_acres}
+                      onChange={(e) => setKhasraRow(i, "area_acres", e.target.value)}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => removeKhasra(i)}
+                    disabled={khasra.length === 1}
+                  >
+                    ×
+                  </Button>
+                </div>
+              ))}
+              <Button type="button" variant="outline" size="sm" onClick={addKhasra}>
+                + Add Khasra
+              </Button>
+              <div className="w-48 space-y-1.5">
+                <Label htmlFor="road_widening_acres">Road Widening (acres)</Label>
+                <Input
+                  id="road_widening_acres"
+                  type="number"
+                  step="any"
+                  value={form.road_widening_acres}
+                  onChange={(e) => set("road_widening_acres", e.target.value)}
+                />
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         <Card>
           <CardHeader className="pb-3">
