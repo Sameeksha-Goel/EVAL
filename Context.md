@@ -557,57 +557,79 @@ eval-platform/
 
 ## Build Order (Phases)
 
-Phase 1 — Foundation (Chat 2)
-  □ Next.js project setup
-  □ Prisma schema + first migration
-  □ PostgreSQL running locally
-  □ Cloudflare R2 bucket created
-  □ All environment variables set
+Phase 1 — Foundation (Chat 2)         ✓
+  ✓ Next.js project setup
+  ✓ Prisma schema + first migration
+  ✓ PostgreSQL running (Railway)
+  ✓ All environment variables set
 
-Phase 2 — Auth + Shell (Chat 3)
-  □ NextAuth login/logout
-  □ Role-based session
-  □ Dashboard layout shell
-  □ Role-based routing
-  □ Basic navigation
+Phase 2 — Auth + Shell (Chat 3)       ✓
+  ✓ NextAuth login/logout
+  ✓ Role-based session
+  ✓ Dashboard layout shell
+  ✓ Role-based routing
+  ✓ Basic navigation
 
-Phase 3 — Cases (Chat 4)
-  □ Create new case form
-  □ Cases list with filters
-  □ Case detail page with tabs
-  □ Case status pipeline
+Phase 3 — Cases (Chat 4)              ✓
+  ✓ Cases list page with status badges
+  ✓ New case form (3-card layout)
+  ✓ Case detail page
+  ✓ Auto case numbering (GCE-2026-001)
+  ✓ API routes GET + POST /api/cases
 
-Phase 4 — Documents (Chat 5)
-  □ File upload UI
-  □ R2 storage integration
-  □ Document list per case
-  □ Document type tagging
+Phase 4 — Documents (Chat 5)          ✓
+  ✓ File upload UI with document type selector
+  ✓ AWS S3 presigned URL upload flow
+  ✓ Document list with OCR status badges
+  ✓ Delete from DB + S3
+  ✓ S3 CORS configured for localhost + production
 
-Phase 5 — AI Extraction (Chat 6)
-  □ Claude Vision API integration
-  □ Extraction prompts for each doc type
-  □ Confidence scoring
-  □ Extracted fields saved to DB
+Phase 5 — AI Extraction (Chat 6)      ✓
+  ✓ Claude Vision reads Hindi sale deeds
+  ✓ 22 fields extracted per sale deed
+  ✓ Map certificate + agreement prompts ready
+  ✓ Confidence scoring (high/medium/low/unreadable)
+  ✓ Field review UI with verify checkboxes
+  ✓ Async extraction with polling
+  ✓ Transliteration to English Roman script
+  ✓ Boundaries marked unreadable when genuinely unclear
 
-Phase 6 — Extraction Review UI (Chat 7)
-  □ Document viewer (left panel)
-  □ Extracted fields list (right panel)
-  □ Edit and verify each field
-  □ Cross-document comparison
+Phase 6 — Extraction Review UI (Chat 7)    ✓
+  ✓ Two-panel review page (PDF left, fields right)
+  ✓ Document selector dropdown
+  ✓ Presigned S3 URLs for secure document viewing
+  ✓ Source page links (p.1, p.3 etc) on each field
+  ✓ Confidence badges (high/medium/low/unreadable)
+  ✓ Editable fields with blur-to-save
+  ✓ Verified checkboxes
+  ✓ Summary bar (extracted / verified / need review)
+  ✓ Review button on cases list
 
-Phase 7 — Site Visit (Chat 8)
-  □ Assign visit to field staff
-  □ Mobile checklist interface
-  □ GPS capture
-  □ Photo upload with categories
-  □ Mark visit complete
+Phase 7 — Site Visit (Chat 8)              ✓
+  ✓ Site visit creation and assignment
+  ✓ 7-section field form (Visit Info, Site
+    Characteristics, Boundaries, Building Details,
+    Services, Field Notes, Photos)
+  ✓ Auto-save with 1-second debounce
+  ✓ GPS capture via browser geolocation
+  ✓ Photo upload to S3 with categories
+  ✓ Photo grid with delete
+  ✓ Mark Complete workflow
+  ✓ Site Visits list page
+  ✓ Site visit card on case detail page
 
-Phase 8 — Report Generation (Chat 9)
-  □ Valuation inputs form
-  □ Auto-calculations
-  □ Word template filling (docxtemplater)
-  □ PDF export
-  □ Version history
+Phase 8 — Report Generation (Chat 9)       ✓ (partial)
+  ✓ Valuation inputs form (land, construction,
+    extra items, amenities, miscellaneous)
+  ✓ Circle rate + market rate calculations
+  ✓ FMV, Realisable (90%), Distress (75%) values
+  ✓ HTML report generation with all sections
+  ✓ Report preview in iframe
+  ✓ Version history
+  ✓ Letterhead image integration attempted
+  ⚠ Report template needs rebuild using real
+    .docx from father's office — scheduled as
+    separate task before production deployment
 
 Phase 9 — Invoices + Analytics (Chat 10)
   □ Invoice generation
@@ -639,5 +661,16 @@ AWS S3 bucket created:       ✓
 API keys obtained:           ✓
 Claude Code installed:       ✓
 
-Next step: Chat 2 — Project setup and 
-           Prisma schema
+Phase 1 complete:            ✓  (Next.js + Prisma + Railway DB)
+Phase 2 complete:            ✓  (Auth + Dashboard shell)
+Phase 3 complete:            ✓  (Cases module)
+Phase 4 complete:            ✓  (Document uploads — AWS S3 presigned URL flow)
+Phase 5 complete:            ✓  (AI Extraction — Claude Vision, Hindi transliteration, field review UI)
+Phase 6 complete:            ✓  (Extraction Review UI — two-panel viewer, presigned S3 URLs, source page links)
+Phase 7 complete:            ✓  (Site Visit — 7-section form, auto-save, GPS, S3 photo upload, mark complete)
+Phase 8 complete:            ✓  (partial — valuation calculations working, HTML report generation working,
+                                  report preview + version history working, letterhead integration attempted;
+                                  NOTE: report template needs rebuild using real .docx from father's office —
+                                  scheduled as separate task before production deployment)
+
+Next step: Phase 9 — Dashboard analytics and invoice generation

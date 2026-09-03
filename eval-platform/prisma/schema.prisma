@@ -25,6 +25,7 @@ model Firm {
   cases              Case[]
   documents          Document[]
   invoices           Invoice[]
+  settings           FirmSettings?
   users              User[]
 }
 
@@ -47,6 +48,8 @@ model User {
   uploaded_photos        SitePhoto[]
   site_visits            SiteVisit[]
   firm                   Firm             @relation(fields: [firm_id], references: [id])
+  locked_facts           CaseFact[]
+  uploaded_evidence      EvidenceAttachment[]
 }
 
 model Case {
@@ -64,7 +67,9 @@ model Case {
   tehsil            String?
   district          String?
   state             String?
+  /// @deprecated superseded by LandParcel[] + totalPlotAreaSqmt. Backfilled by scripts/migrate-floors.ts. Do not read in new code.
   area_sqmt         Float?
+  /// @deprecated superseded by LandParcel.areaUnit.
   area_unit         String?
   property_type     String?
   property_subtype  String?
@@ -90,6 +95,15 @@ model Case {
   notes             String?
   created_at        DateTime          @default(now())
   updated_at        DateTime          @updatedAt
+
+  loanType                   LoanType?
+  totalPlotAreaSqmt          Decimal?       @db.Decimal(14, 4)
+  roadWideningDeductionSqmt  Decimal?       @default(0) @db.Decimal(14, 4)
+  /// totalPlotAreaSqmt - roadWideningDeductionSqmt. Computed on write.
+  netPlotAreaSqmt            Decimal?       @db.Decimal(14, 4)
+  adoptedExtentSqmt          Decimal?       @db.Decimal(14, 4)
+  adoptedExtentSource        AdoptedSource?
+
   drafter           User?             @relation("AssignedDrafter", fields: [assigned_drafter], references: [id])
   field             User?             @relation("AssignedField", fields: [assigned_field], references: [id])
   valuer            User?             @relation("AssignedValuer", fields: [assigned_valuer], references: [id])
@@ -102,6 +116,11 @@ model Case {
   site_visits       SiteVisit[]
   valuation_inputs  ValuationInput[]
   valuation_results ValuationResult[]
+
+  landParcels       LandParcel[]
+  buildingFloors    BuildingFloor[]
+  facts             CaseFact[]
+  evidence          EvidenceAttachment[]
 }
 
 model Document {
@@ -120,14 +139,14 @@ model Document {
   ocr_error        String?
   is_low_quality   Boolean          @default(false)
   is_handwritten   Boolean          @default(false)
-  is_duplicate     Boolean          @default(false)
-  duplicate_of     String?
   uploaded_by      String?
   uploaded_at      DateTime         @default(now())
   case             Case             @relation(fields: [case_id], references: [id])
   firm             Firm             @relation(fields: [firm_id], references: [id])
   uploader         User?            @relation(fields: [uploaded_by], references: [id])
   extracted_fields ExtractedField[]
+  landParcels      LandParcel[]
+  facts            CaseFact[]
 }
 
 model ExtractedField {
@@ -139,7 +158,6 @@ model ExtractedField {
   field_value        String?
   field_value_raw    String?
   source_page        Int?
-  source_bbox        Json?
   confidence         Confidence?
   confidence_score   Float?
   confidence_reason  String?
@@ -148,12 +166,11 @@ model ExtractedField {
   verified_by        String?
   verified_at        DateTime?
   was_corrected      Boolean          @default(false)
-  cross_check_status CrossCheckStatus @default(not_checked)
-  cross_check_notes  String?
   created_at         DateTime         @default(now())
   case               Case             @relation(fields: [case_id], references: [id])
   document           Document         @relation(fields: [document_id], references: [id])
   verifier           User?            @relation(fields: [verified_by], references: [id])
+  facts              CaseFact[]
 }
 
 model SiteVisit {
@@ -180,25 +197,42 @@ model SiteVisit {
   power_available     Boolean?
   is_corner_plot      Boolean?
   occupancy_status    String?
+  // boundary_* = as per SITE. Deed-side equivalents are boundary*Deed below.
   boundary_north      String?
   boundary_south      String?
   boundary_east       String?
   boundary_west       String?
+
+  boundaryNorthDeed          String?
+  boundarySouthDeed          String?
+  boundaryEastDeed           String?
+  boundaryWestDeed           String?
+  deedBoundariesNotMentioned Boolean @default(false)
+
+  // NOTE: dim_*_m are single-scalar and cannot express multi-segment lengths
+  // (e.g. North = 26.00+22.00+9.00+35.30). A later session replaces them with a
+  // dedicated dimensions table. Left untouched deliberately — do not extend.
   dim_north_m         Float?
   dim_south_m         Float?
   dim_east_m          Float?
   dim_west_m          Float?
+  /// @deprecated moving to validation rule output, not a stored flag.
   dimensions_match    Boolean?
   building_type       String?
   construction_type   String?
   year_built          Int?
   floors_count        Int?
+  /// @deprecated superseded by BuildingFloor.heightM. Backfilled by scripts/migrate-floors.ts.
   gf_height_m         Float?
+  /// @deprecated superseded by BuildingFloor.heightM.
   ff_height_m         Float?
+  /// @deprecated superseded by BuildingFloor.plinthAreaSqmt.
   gf_plinth_sqmt      Float?
+  /// @deprecated superseded by BuildingFloor.plinthAreaSqmt.
   ff_plinth_sqmt      Float?
   condition_exterior  String?
   condition_interior  String?
+  /// @deprecated derive as FirmSettings.buildingTotalLifeYears - BuildingFloor.ageYears (rule R6).
   future_life_yrs     Int?
   wiring_type         String?
   fittings_class      String?
@@ -237,26 +271,42 @@ model SitePhoto {
 model ValuationInput {
   id                       String   @id @default(cuid())
   case_id                  String
+  /// @deprecated superseded by baseLandCircleRate + circleRateAdjustments -> effectiveLandCircleRate.
   land_circle_rate         Float?
+  /// @deprecated superseded by circleRateSourceRef.
   circle_rate_ref          String?
   construction_circle_rate Float?
   construction_class       String?
   adopted_land_rate        Float?
   market_rate_basis        String?
   comparable_ref           String?
+  /// @deprecated superseded by BuildingFloor.replacementRate (per floor).
   gf_construction_rate     Float?
+  /// @deprecated superseded by BuildingFloor.replacementRate (per floor).
   ff_construction_rate     Float?
   boundary_wall_value      Float?
   boundary_wall_desc       String?
   extra_items              Json?
   amenities                Json?
   miscellaneous            Json?
-  final_fmv_override       Float?
   valuer_notes             String?
   entered_by               String?
   created_at               DateTime @default(now())
   updated_at               DateTime @updatedAt
-  case                     Case     @relation(fields: [case_id], references: [id])
+
+  // NULLABLE, not @default(0), deliberately: a 0 circle rate silently values land
+  // at zero. CalcInput requires it and the engine throws if absent.
+  baseLandCircleRate       Decimal? @db.Decimal(14, 2)
+  /// [{ reason: "colony road", pct: 10 }, { reason: "park facing", pct: 10 }]
+  circleRateAdjustments    Json?
+  /// baseLandCircleRate * (1 + sum(pct)/100). Computed on write, stored for audit.
+  effectiveLandCircleRate  Decimal? @db.Decimal(14, 2)
+  /// e.g. "igrsup.gov.in, page 37, row 57"
+  circleRateSourceRef      String?
+  circleRateEvidenceId     String?
+
+  case                     Case                @relation(fields: [case_id], references: [id])
+  circleRateEvidence       EvidenceAttachment? @relation(fields: [circleRateEvidenceId], references: [id])
 }
 
 model ValuationResult {
@@ -286,7 +336,6 @@ model Report {
   template_used         String?
   status                ReportStatus @default(draft)
   file_url              String?
-  file_url_pdf          String?
   generated_at          DateTime?
   generated_by          String?
   revision_requested_at DateTime?
@@ -313,6 +362,175 @@ model Invoice {
   created_at     DateTime      @default(now())
   case           Case          @relation(fields: [case_id], references: [id])
   firm           Firm          @relation(fields: [firm_id], references: [id])
+}
+
+/// One row per khasra / plot parcel. Replaces Case.area_sqmt scalar.
+model LandParcel {
+  id               String    @id @default(cuid())
+  caseId           String
+  sourceDocumentId String?
+  sortOrder        Int       @default(0)
+  khasraNo         String?
+  plotNo           String?
+  ownerNames       String[]
+  areaValue        Decimal   @db.Decimal(14, 6)
+  areaUnit         AreaUnit
+  /// Computed on write via lib/units.toSqmt(areaValue, areaUnit, firmSettings).
+  areaSqmt         Decimal   @db.Decimal(14, 4)
+  village          String?
+  tehsil           String?
+  district         String?
+  created_at       DateTime  @default(now())
+  updated_at       DateTime  @updatedAt
+
+  case             Case      @relation(fields: [caseId], references: [id])
+  sourceDocument   Document? @relation(fields: [sourceDocumentId], references: [id])
+
+  @@index([caseId, sortOrder])
+}
+
+/// One row per floor. Replaces the hardcoded gf_/ff_ column pairs.
+model BuildingFloor {
+  id                 String   @id @default(cuid())
+  caseId             String
+  sortOrder          Int      @default(0)
+  /// "Basement", "G.F.", "F.F.", "Mumty"
+  floorLabel         String
+  plinthAreaSqmt     Decimal  @db.Decimal(14, 4)
+  heightM            Decimal? @db.Decimal(8, 2)
+  ageYears           Int?
+  /// Per sqmt. Valuer judgment, not derived.
+  replacementRate    Decimal  @db.Decimal(14, 2)
+  /// Valuer judgment. Defaults from FirmSettings.defaultDepreciationPct.
+  /// The engine returns suggestedDepreciationPct alongside — display only, never auto-applied.
+  depreciationPct    Decimal  @db.Decimal(6, 3)
+  /// "RCC frame", "Tin shed", "Brickwork"
+  constructionType   String?
+  conditionExterior  String?
+  conditionInterior  String?
+  created_at         DateTime @default(now())
+  updated_at         DateTime @updatedAt
+
+  case               Case     @relation(fields: [caseId], references: [id])
+
+  @@index([caseId, sortOrder])
+}
+
+/// Canonical value per field, reconciled across multiple source documents.
+model CaseFact {
+  id               String           @id @default(cuid())
+  caseId           String
+  fieldName        String
+  fieldLabel       String
+  value            String
+  unit             String?
+  sourceDocumentId String?
+  sourceFieldId    String?
+  resolutionMethod ResolutionMethod
+  hasConflict      Boolean          @default(false)
+  /// [{ documentId, value }]
+  conflictingValues Json?
+  lockedBy         String?
+  lockedAt         DateTime?
+  created_at       DateTime         @default(now())
+  updated_at       DateTime         @updatedAt
+
+  case             Case             @relation(fields: [caseId], references: [id])
+  sourceDocument   Document?        @relation(fields: [sourceDocumentId], references: [id])
+  sourceField      ExtractedField?  @relation(fields: [sourceFieldId], references: [id])
+  locker           User?            @relation(fields: [lockedBy], references: [id])
+
+  @@unique([caseId, fieldName])
+}
+
+model EvidenceAttachment {
+  id            String           @id @default(cuid())
+  caseId        String
+  kind          EvidenceKind
+  fileUrl       String
+  caption       String?
+  annexureOrder Int              @default(0)
+  sourceRef     String?
+  uploadedBy    String?
+  uploadedAt    DateTime         @default(now())
+
+  case          Case             @relation(fields: [caseId], references: [id])
+  uploader      User?            @relation(fields: [uploadedBy], references: [id])
+  valuationInputs ValuationInput[]
+
+  @@index([caseId, annexureOrder])
+}
+
+/// One row per firm. Every percentage the engine uses lives here, never as a constant.
+model FirmSettings {
+  id                        String       @id @default(cuid())
+  firmId                    String       @unique
+  realisablePct             Decimal      @default(85) @db.Decimal(6, 3)
+  distressPct               Decimal      @default(75) @db.Decimal(6, 3)
+  buildingTotalLifeYears    Int          @default(75)
+  defaultDepreciationPct    Decimal      @default(10) @db.Decimal(6, 3)
+  guidelineRounding         RoundingRule @default(nearest_thousand)
+  fmvRounding               RoundingRule @default(down_to_lakh)
+  /// Region-specific. NULL = bigha unsupported for this firm; units.ts throws
+  /// UnitNotConfiguredError rather than guessing.
+  bighaToSqmt               Decimal?     @db.Decimal(14, 6)
+  biswaToSqmt               Decimal?     @db.Decimal(14, 6)
+  biswansiToSqmt            Decimal?     @db.Decimal(14, 6)
+  defaultRccRateResidential Decimal      @default(18000) @db.Decimal(14, 2)
+  defaultRccRateOther       Decimal      @default(17000) @db.Decimal(14, 2)
+  created_at                DateTime     @default(now())
+  updated_at                DateTime     @updatedAt
+
+  firm                      Firm         @relation(fields: [firmId], references: [id])
+}
+
+enum AreaUnit {
+  sqmt
+  sqft
+  sqyd
+  acre
+  hectare
+  bigha
+  biswa
+  biswansi
+}
+
+enum ResolutionMethod {
+  single_source
+  merged
+  manual_override
+}
+
+enum EvidenceKind {
+  circle_rate_page
+  market_comparable
+  gps_map
+  location_plan
+  photo_sheet
+  nec_copy
+  other
+}
+
+enum RoundingRule {
+  none
+  nearest_thousand
+  nearest_lakh
+  down_to_lakh
+  nearest_ten_thousand
+}
+
+enum LoanType {
+  home_loan
+  cc_limit
+  lap
+  other
+}
+
+enum AdoptedSource {
+  as_per_deed
+  as_per_site
+  least_of_both
+  manual
 }
 
 enum Role {
@@ -354,6 +572,9 @@ enum DocumentType {
   nec
   bank_letter
   other
+  key_plan
+  google_map
+  circle_rate_doc
 }
 
 enum OcrStatus {
@@ -367,14 +588,10 @@ enum Confidence {
   high
   medium
   low
+  /// Present in the document but illegible.
   unreadable
-}
-
-enum CrossCheckStatus {
-  not_checked
-  matched
-  mismatch
-  only_in_this_doc
+  /// Genuinely not present in the document. Distinct from unreadable.
+  absent_in_document
 }
 
 enum ReportStatus {
