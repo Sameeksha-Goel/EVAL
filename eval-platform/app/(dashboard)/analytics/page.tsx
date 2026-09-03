@@ -1,11 +1,11 @@
 import { auth } from "@/auth"
 import { prisma } from "@/lib/db/prisma"
 
-const CASE_TYPE_LABELS: Record<string, string> = {
-  third_party_purchase: "Third Party Purchase",
-  present_owner: "Present Owner",
-  small_house: "Small House",
-  old_house: "Old House",
+const PROPERTY_NATURE_LABELS: Record<string, string> = {
+  residential: "Residential",
+  commercial: "Commercial",
+  industrial: "Industrial",
+  agricultural: "Agricultural",
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -69,10 +69,10 @@ export default async function AnalyticsPage() {
     }),
     // by type
     prisma.case.groupBy({
-      by: ["case_type"],
+      by: ["property_nature"],
       where: { firm_id: firmId },
       _count: { _all: true },
-      orderBy: { _count: { case_type: "desc" } },
+      orderBy: { _count: { property_nature: "desc" } },
     }),
     // by status
     prisma.case.groupBy({
@@ -149,14 +149,14 @@ export default async function AnalyticsPage() {
         {/* Cases by type */}
         <div className="rounded-lg border bg-white shadow-sm overflow-hidden">
           <div className="px-5 py-3 border-b bg-gray-50">
-            <h2 className="text-sm font-semibold text-gray-900">Cases by Type</h2>
+            <h2 className="text-sm font-semibold text-gray-900">Cases by Property Nature</h2>
           </div>
           <table className="w-full text-sm">
             <tbody className="divide-y">
               {byType.map((row) => (
-                <tr key={row.case_type} className="hover:bg-gray-50">
+                <tr key={row.property_nature ?? "unknown"} className="hover:bg-gray-50">
                   <td className="px-5 py-3 text-gray-700">
-                    {CASE_TYPE_LABELS[row.case_type] ?? row.case_type}
+                    {row.property_nature ? PROPERTY_NATURE_LABELS[row.property_nature] ?? row.property_nature : "—"}
                   </td>
                   <td className="px-5 py-3 text-right font-semibold text-gray-900">
                     {row._count._all}

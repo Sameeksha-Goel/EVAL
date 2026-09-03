@@ -10,7 +10,7 @@ const ids = (f: ReturnType<typeof runValidation>) => f.map((x) => x.ruleId).sort
 /** A snapshot that passes everything, built so each test can break one thing. */
 function clean(): ValidationSnapshot {
   return {
-    caseType: "small_house",
+    ownershipSituation: "present_owner",
     totalPlotAreaSqmt: "1000.0000",
     roadWideningDeductionSqmt: "100.0000",
     netPlotAreaSqmt: "900.0000",
@@ -23,7 +23,7 @@ function clean(): ValidationSnapshot {
     floors: [{ floorLabel: "G.F.", plinthAreaSqmt: "500.0000", ageYears: 22 }],
     circleRateConstructionAreaSqmt: "500.0000",
     futureLifeYears: 53,
-    presentDocumentTypes: ["sale_deed"],
+    presentDocumentTypes: ["sale_deed", "map_certificate_written"],
     facts: [{ fieldName: "owner_name", hasConflict: false }],
     firmSettings: { buildingTotalLifeYears: 75 },
   }
@@ -106,7 +106,7 @@ test("R6 warns when age + future life != total building life", () => {
 
 test("R7 fires on missing required documents", () => {
   const s = clean()
-  s.caseType = "third_party_purchase"
+  s.ownershipSituation = "third_party_purchase"
   s.presentDocumentTypes = ["sale_deed"]
   const found = runValidation(s)
   assert.deepEqual(ids(found), ["R7"])
@@ -134,7 +134,7 @@ test("golden case: R1 fires on the real report (see OPEN Q3)", () => {
   }))
 
   const s: ValidationSnapshot = {
-    caseType: "old_house",
+    ownershipSituation: "present_owner",
     totalPlotAreaSqmt: REPORTED.totalPlotAreaSqmt,
     roadWideningDeductionSqmt: REPORTED.roadWideningDeductionSqmt,
     netPlotAreaSqmt: REPORTED.netPlotAreaSqmt,

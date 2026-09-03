@@ -11,7 +11,7 @@ interface CaseContext {
   bank_name: string | null
   bank_branch: string | null
   bank_ref_number: string | null
-  case_type: string
+  ownership_situation: string | null
   firm: {
     name: string
     address: string | null

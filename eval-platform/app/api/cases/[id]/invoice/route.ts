@@ -2,11 +2,11 @@ import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/db/prisma"
 
+// Keyed by ownership_situation (was case_type). small_house/old_house folded
+// into present_owner; the 3000 default covers anything unset.
 const BASE_AMOUNTS: Record<string, number> = {
   third_party_purchase: 5000,
   present_owner: 4000,
-  small_house: 3000,
-  old_house: 3000,
 }
 
 export async function GET(
@@ -35,7 +35,7 @@ export async function POST(
   const { id: caseId } = await params
   const c = await prisma.case.findUnique({
     where: { id: caseId },
-    select: { firm_id: true, case_type: true },
+    select: { firm_id: true, ownership_situation: true },
   })
   if (!c || c.firm_id !== session.user.firm_id)
     return NextResponse.json({ error: "Not found" }, { status: 404 })
@@ -51,7 +51,7 @@ export async function POST(
   const count = await prisma.invoice.count({ where: { firm_id: firmId } })
   const invoiceNumber = `GCE-INV-${year}-${String(count + 1).padStart(3, "0")}`
 
-  const amount = body.amount ?? BASE_AMOUNTS[c.case_type] ?? 3000
+  const amount = body.amount ?? BASE_AMOUNTS[c.ownership_situation ?? ""] ?? 3000
   const gst_amount = Math.round(amount * 0.18)
   const total_amount = amount + gst_amount
 

@@ -56,7 +56,12 @@ model Case {
   id                String            @id @default(cuid())
   firm_id           String
   case_number       String            @unique
-  case_type         CaseType
+  /// @deprecated superseded by purpose_of_valuation + ownership_situation + property_nature.
+  /// Retained for legacy data; backfilled in the Phase 8.5 migration. Now nullable so new cases do not set it.
+  case_type            CaseType?
+  purpose_of_valuation PurposeOfValuation?
+  ownership_situation  OwnershipSituation?
+  property_nature      PropertyNature?     @default(residential)
   bank_name         String?
   bank_branch       String?
   bank_ref_number   String?
@@ -566,6 +571,24 @@ enum CaseType {
   present_owner
   small_house
   old_house
+}
+
+enum PurposeOfValuation {
+  housing_loan
+  cc_limit
+  lap
+}
+
+enum OwnershipSituation {
+  present_owner
+  third_party_purchase
+}
+
+enum PropertyNature {
+  residential
+  commercial
+  industrial
+  agricultural
 }
 
 enum DocumentType {

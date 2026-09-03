@@ -68,7 +68,7 @@ export interface RulesSettings extends FirmUnitSettings {
 }
 
 export interface ValidationSnapshot {
-  caseType: string
+  ownershipSituation: string
   totalPlotAreaSqmt?: DecimalLike | null
   roadWideningDeductionSqmt?: DecimalLike | null
   netPlotAreaSqmt?: DecimalLike | null
@@ -88,12 +88,10 @@ export interface ValidationSnapshot {
   firmSettings: RulesSettings
 }
 
-/** Document types a case type cannot be signed off without. */
+/** Document types an ownership situation cannot be signed off without. */
 export const REQUIRED_DOCUMENTS: Record<string, string[]> = {
   third_party_purchase: ["sale_deed", "map_certificate_written", "nec"],
   present_owner: ["sale_deed", "map_certificate_written"],
-  small_house: ["sale_deed"],
-  old_house: ["sale_deed", "map_certificate_written"],
 }
 
 // ------------------------------------------------------------------ rules
@@ -255,7 +253,7 @@ export function r6BuildingLife(s: ValidationSnapshot): ValidationFinding[] {
 
 /** R7 — every document type required for this case type is present. */
 export function r7RequiredDocuments(s: ValidationSnapshot): ValidationFinding[] {
-  const required = REQUIRED_DOCUMENTS[s.caseType] ?? []
+  const required = REQUIRED_DOCUMENTS[s.ownershipSituation] ?? []
   const present = new Set(s.presentDocumentTypes)
   const missing = required.filter((t) => !present.has(t))
   if (missing.length === 0) return []
@@ -263,7 +261,7 @@ export function r7RequiredDocuments(s: ValidationSnapshot): ValidationFinding[] 
     finding(
       "R7",
       "error",
-      `Case type "${s.caseType}" is missing required document(s): ${missing.join(", ")}.`,
+      `Ownership "${s.ownershipSituation}" is missing required document(s): ${missing.join(", ")}.`,
       required.join(", "),
       s.presentDocumentTypes.join(", ") || "(none)",
     ),

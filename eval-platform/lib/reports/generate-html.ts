@@ -216,7 +216,7 @@ export async function generateHtmlReport(caseId: string): Promise<string> {
   const ownerFathers = c.owner_fathers.join(" & ") || "—"
   const purchaserNames = c.purchaser_names.join(" & ")
   const purchaserFathers = c.purchaser_fathers.join(" & ")
-  const isThirdParty = c.case_type === "third_party_purchase"
+  const isThirdParty = c.ownership_situation === "third_party_purchase"
 
   // ── PAGE 1 — Section I General (items 1-12) ──────────────────────────────
   const page1 = pg(1,

@@ -36,7 +36,9 @@ export async function POST(req: NextRequest) {
     data: {
       firm_id: session.user.firm_id,
       case_number,
-      case_type: body.case_type,
+      purpose_of_valuation: body.purpose_of_valuation || null,
+      ownership_situation: body.ownership_situation || null,
+      property_nature: body.property_nature || "residential",
       bank_name: body.bank_name || null,
       bank_branch: body.bank_branch || null,
       bank_ref_number: body.bank_ref_number || null,

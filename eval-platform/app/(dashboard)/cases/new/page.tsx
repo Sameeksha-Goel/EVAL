@@ -8,11 +8,22 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Button, buttonVariants } from "@/components/ui/button"
 
-const CASE_TYPES = [
-  { value: "third_party_purchase", label: "Third Party Purchase" },
+const PURPOSE_OPTIONS = [
+  { value: "housing_loan", label: "Housing Loan" },
+  { value: "cc_limit", label: "CC Limit" },
+  { value: "lap", label: "LAP (Loan Against Property)" },
+]
+
+const OWNERSHIP_OPTIONS = [
   { value: "present_owner", label: "Present Owner" },
-  { value: "small_house", label: "Small House" },
-  { value: "old_house", label: "Old House" },
+  { value: "third_party_purchase", label: "Third Party Purchase" },
+]
+
+const PROPERTY_NATURE_OPTIONS = [
+  { value: "residential", label: "Residential" },
+  { value: "commercial", label: "Commercial" },
+  { value: "industrial", label: "Industrial" },
+  { value: "agricultural", label: "Agricultural" },
 ]
 
 const today = new Date().toISOString().split("T")[0]
@@ -23,7 +34,9 @@ export default function NewCasePage() {
   const [error, setError] = useState("")
 
   const [form, setForm] = useState({
-    case_type: "third_party_purchase",
+    purpose_of_valuation: "housing_loan",
+    ownership_situation: "present_owner",
+    property_nature: "residential",
     bank_name: "",
     bank_branch: "",
     bank_ref_number: "",
@@ -84,21 +97,49 @@ export default function NewCasePage() {
             <CardTitle className="text-sm font-semibold">Bank Details</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="case_type">Case Type</Label>
-              <select
-                id="case_type"
-                value={form.case_type}
-                onChange={(e) => set("case_type", e.target.value)}
-                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                required
-              >
-                {CASE_TYPES.map((t) => (
-                  <option key={t.value} value={t.value}>
-                    {t.label}
-                  </option>
-                ))}
-              </select>
+            <div className="grid grid-cols-3 gap-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="purpose_of_valuation">Purpose of Valuation</Label>
+                <select
+                  id="purpose_of_valuation"
+                  value={form.purpose_of_valuation}
+                  onChange={(e) => set("purpose_of_valuation", e.target.value)}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  required
+                >
+                  {PURPOSE_OPTIONS.map((t) => (
+                    <option key={t.value} value={t.value}>{t.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="ownership_situation">Ownership Situation</Label>
+                <select
+                  id="ownership_situation"
+                  value={form.ownership_situation}
+                  onChange={(e) => set("ownership_situation", e.target.value)}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  required
+                >
+                  {OWNERSHIP_OPTIONS.map((t) => (
+                    <option key={t.value} value={t.value}>{t.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="property_nature">Property Nature</Label>
+                <select
+                  id="property_nature"
+                  value={form.property_nature}
+                  onChange={(e) => set("property_nature", e.target.value)}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  required
+                >
+                  {PROPERTY_NATURE_OPTIONS.map((t) => (
+                    <option key={t.value} value={t.value}>{t.label}</option>
+                  ))}
+                </select>
+              </div>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="bank_name">Bank Name</Label>
@@ -125,7 +166,7 @@ export default function NewCasePage() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="purpose_of_val">Purpose of Valuation</Label>
+              <Label htmlFor="purpose_of_val">Purpose Notes (optional)</Label>
               <Input
                 id="purpose_of_val"
                 value={form.purpose_of_val}

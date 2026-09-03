@@ -32,11 +32,16 @@ const STATUS_COLORS: Record<string, string> = {
   invoiced: "bg-emerald-100 text-emerald-700",
 }
 
-const CASE_TYPE_LABELS: Record<string, string> = {
-  third_party_purchase: "Third Party Purchase",
+const OWNERSHIP_LABELS: Record<string, string> = {
   present_owner: "Present Owner",
-  small_house: "Small House",
-  old_house: "Old House",
+  third_party_purchase: "Third Party Purchase",
+}
+
+const NATURE_LABELS: Record<string, string> = {
+  residential: "Residential",
+  commercial: "Commercial",
+  industrial: "Industrial",
+  agricultural: "Agricultural",
 }
 
 export default async function CasesPage() {
@@ -51,7 +56,8 @@ export default async function CasesPage() {
       case_number: true,
       property_address: true,
       bank_name: true,
-      case_type: true,
+      ownership_situation: true,
+      property_nature: true,
       status: true,
       date_received: true,
       _count: { select: { documents: true } },
@@ -113,7 +119,8 @@ export default async function CasesPage() {
                   </td>
                   <td className="px-4 py-3 text-gray-700">{c.bank_name ?? "—"}</td>
                   <td className="px-4 py-3 text-gray-700">
-                    {CASE_TYPE_LABELS[c.case_type] ?? c.case_type}
+                    <div>{c.ownership_situation ? OWNERSHIP_LABELS[c.ownership_situation] ?? c.ownership_situation : "—"}</div>
+                    <div className="text-xs text-gray-500">{c.property_nature ? NATURE_LABELS[c.property_nature] ?? c.property_nature : "—"}</div>
                   </td>
                   <td className="px-4 py-3">
                     <span

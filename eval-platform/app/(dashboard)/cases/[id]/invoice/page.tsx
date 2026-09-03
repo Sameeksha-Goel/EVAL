@@ -79,7 +79,7 @@ export default async function InvoicePage({
           bank_name: c.bank_name,
           bank_branch: c.bank_branch,
           bank_ref_number: c.bank_ref_number,
-          case_type: c.case_type,
+          ownership_situation: c.ownership_situation,
           firm: c.firm,
         }}
         initialInvoice={invoiceData}

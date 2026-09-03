@@ -35,11 +35,22 @@ const STATUS_COLORS: Record<string, string> = {
   invoiced: "bg-emerald-100 text-emerald-700",
 }
 
-const CASE_TYPE_LABELS: Record<string, string> = {
-  third_party_purchase: "Third Party Purchase",
+const PURPOSE_LABELS: Record<string, string> = {
+  housing_loan: "Housing Loan",
+  cc_limit: "CC Limit",
+  lap: "LAP",
+}
+
+const OWNERSHIP_LABELS: Record<string, string> = {
   present_owner: "Present Owner",
-  small_house: "Small House",
-  old_house: "Old House",
+  third_party_purchase: "Third Party Purchase",
+}
+
+const NATURE_LABELS: Record<string, string> = {
+  residential: "Residential",
+  commercial: "Commercial",
+  industrial: "Industrial",
+  agricultural: "Agricultural",
 }
 
 function Field({ label, value }: { label: string; value: string | null | undefined }) {
@@ -129,11 +140,13 @@ export default async function CaseDetailPage({
       <div className="space-y-4">
         <Section title="Bank Details">
           <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-            <Field label="Case Type" value={CASE_TYPE_LABELS[c.case_type]} />
+            <Field label="Purpose of Valuation" value={c.purpose_of_valuation ? PURPOSE_LABELS[c.purpose_of_valuation] ?? c.purpose_of_valuation : null} />
+            <Field label="Ownership Situation" value={c.ownership_situation ? OWNERSHIP_LABELS[c.ownership_situation] ?? c.ownership_situation : null} />
+            <Field label="Property Nature" value={c.property_nature ? NATURE_LABELS[c.property_nature] ?? c.property_nature : null} />
             <Field label="Bank Name" value={c.bank_name} />
             <Field label="Branch" value={c.bank_branch} />
             <Field label="Bank Reference No." value={c.bank_ref_number} />
-            <Field label="Purpose of Valuation" value={c.purpose_of_val} />
+            <Field label="Purpose Notes" value={c.purpose_of_val} />
           </div>
         </Section>
 
