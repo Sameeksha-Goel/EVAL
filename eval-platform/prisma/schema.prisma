@@ -279,6 +279,12 @@ model ValuationInput {
   construction_class       String?
   adopted_land_rate        Float?
   market_rate_basis        String?
+  /// Per-case override for realisable value % (stored as percent, e.g. 85).
+  /// NULL = fall back to FirmSettings.realisablePct, then 0.85.
+  realisable_pct           Decimal? @db.Decimal(6, 3)
+  /// Per-case override for distress value % (stored as percent, e.g. 75).
+  /// NULL = fall back to FirmSettings.distressPct, then 0.75.
+  distress_pct             Decimal? @db.Decimal(6, 3)
   comparable_ref           String?
   /// @deprecated superseded by BuildingFloor.replacementRate (per floor).
   gf_construction_rate     Float?

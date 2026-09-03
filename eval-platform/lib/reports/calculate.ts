@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db/prisma"
 import { parseItems } from "@/lib/reports/generate-html"
+import { resolveRealisablePct, resolveDistressPct } from "@/lib/valuation/percentages"
 
 function roundToNearest(n: number, nearest: number): number {
   return Math.round(n / nearest) * nearest
@@ -29,7 +30,7 @@ export interface ValuationCalculation {
 
 export async function calculateValuation(caseId: string): Promise<ValuationCalculation> {
   const [c, siteVisit, inputs] = await Promise.all([
-    prisma.case.findUniqueOrThrow({ where: { id: caseId } }),
+    prisma.case.findUniqueOrThrow({ where: { id: caseId }, include: { firm: { include: { settings: true } } } }),
     prisma.siteVisit.findFirst({ where: { case_id: caseId } }),
     prisma.valuationInput.findFirst({ where: { case_id: caseId }, orderBy: { created_at: "desc" } }),
   ])
@@ -86,8 +87,12 @@ export async function calculateValuation(caseId: string): Promise<ValuationCalcu
     extra_items_total + amenities_total + miscellaneous_total
 
   const fair_market_value = roundToNearest(total_market_value, 10000)
-  const realisable_value = fair_market_value * 0.9
-  const distress_value = fair_market_value * 0.75
+  // Percentages are never hardcoded: per-case override (valuation_inputs) wins,
+  // then firm default (FirmSettings), then 0.85 / 0.75.
+  const realisablePct = resolveRealisablePct(inputs, c.firm.settings)
+  const distressPct = resolveDistressPct(inputs, c.firm.settings)
+  const realisable_value = fair_market_value * realisablePct
+  const distress_value = fair_market_value * distressPct
 
   await prisma.valuationResult.create({
     data: {

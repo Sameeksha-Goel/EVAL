@@ -1,6 +1,7 @@
 import fs from "fs"
 import path from "path"
 import { prisma } from "@/lib/db/prisma"
+import { resolveRealisablePct, resolveDistressPct } from "@/lib/valuation/percentages"
 
 // ─── Exported helpers ────────────────────────────────────────────────────────
 
@@ -144,7 +145,7 @@ export async function generateHtmlReport(caseId: string): Promise<string> {
   }
 
   const [c, docs, sv, fields, inputs, results] = await Promise.all([
-    prisma.case.findUniqueOrThrow({ where: { id: caseId }, include: { firm: true } }),
+    prisma.case.findUniqueOrThrow({ where: { id: caseId }, include: { firm: { include: { settings: true } } } }),
     prisma.document.findMany({ where: { case_id: caseId }, select: { document_type: true, file_name: true } }),
     prisma.siteVisit.findFirst({ where: { case_id: caseId } }),
     prisma.extractedField.findMany({ where: { case_id: caseId } }),
@@ -187,8 +188,10 @@ export async function generateHtmlReport(caseId: string): Promise<string> {
 
   // Use stored results if available, otherwise compute from inputs
   const fmv = results?.fair_market_value ?? 0
-  const realisable = results?.realisable_value ?? fmv * 0.9
-  const distress = results?.distress_value ?? fmv * 0.75
+  const realisablePct = resolveRealisablePct(inputs, c.firm.settings)
+  const distressPct = resolveDistressPct(inputs, c.firm.settings)
+  const realisable = results?.realisable_value ?? fmv * realisablePct
+  const distress = results?.distress_value ?? fmv * distressPct
   const guidelineVal = results?.guideline_value ?? 0
   const totalMarket = results?.total_market_value ?? 0
   const mktLand = results?.market_land_value ?? (areaSqmt * (inputs?.adopted_land_rate ?? 0))
@@ -553,8 +556,8 @@ export async function generateHtmlReport(caseId: string): Promise<string> {
       <tr><td style="padding:5px 8px;border:1px solid #bbb;font-size:12px;font-weight:600;width:65%;">1. Guideline Value (Circle Rate Method)</td><td style="padding:5px 8px;border:1px solid #bbb;font-size:12px;text-align:right;">${IC(guidelineVal)}</td></tr>
       <tr><td style="padding:5px 8px;border:1px solid #bbb;font-size:12px;font-weight:600;">2. Total Market Value</td><td style="padding:5px 8px;border:1px solid #bbb;font-size:12px;text-align:right;">${IC(totalMarket)}</td></tr>
       <tr style="background:#fff8e1;"><td style="padding:6px 8px;border:2px solid #1e3a5f;font-size:13px;font-weight:700;">3. Fair Market Value (FMV)</td><td style="padding:6px 8px;border:2px solid #1e3a5f;font-size:13px;font-weight:700;text-align:right;">${IC(fmv)}</td></tr>
-      <tr><td style="padding:5px 8px;border:1px solid #bbb;font-size:12px;font-weight:600;">4. Realisable Value (90% of FMV)</td><td style="padding:5px 8px;border:1px solid #bbb;font-size:12px;text-align:right;">${IC(realisable)}</td></tr>
-      <tr><td style="padding:5px 8px;border:1px solid #bbb;font-size:12px;font-weight:600;">5. Distress Value (75% of FMV)</td><td style="padding:5px 8px;border:1px solid #bbb;font-size:12px;text-align:right;">${IC(distress)}</td></tr>
+      <tr><td style="padding:5px 8px;border:1px solid #bbb;font-size:12px;font-weight:600;">4. Realisable Value (${Math.round(realisablePct * 100)}% of FMV)</td><td style="padding:5px 8px;border:1px solid #bbb;font-size:12px;text-align:right;">${IC(realisable)}</td></tr>
+      <tr><td style="padding:5px 8px;border:1px solid #bbb;font-size:12px;font-weight:600;">5. Distress Value (${Math.round(distressPct * 100)}% of FMV)</td><td style="padding:5px 8px;border:1px solid #bbb;font-size:12px;text-align:right;">${IC(distress)}</td></tr>
     </table>`,
     lhSrc, dateStr)
 
