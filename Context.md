@@ -653,6 +653,10 @@ Phase 10 — Production (Chat 11)
   whether the trigger is "two roads" or "on a colony/internal road at all." The
   rules engine is built correctly; only the trigger condition may need adjusting.
 
+- **Per-floor replacement rate override UI not yet built:** all floors currently
+  take the nature default (18k/17k); needed before cases with mixed per-floor
+  rates can be valued manually.
+
 ## Current Status
 
 [ Update this section every time you finish 

@@ -14,7 +14,7 @@ export default async function SiteVisitPage({
 
   const c = await prisma.case.findUnique({
     where: { id: caseId },
-    select: { id: true, case_number: true, firm_id: true, property_address: true },
+    select: { id: true, case_number: true, firm_id: true, property_address: true, property_nature: true },
   })
 
   if (!c || c.firm_id !== session.user.firm_id) {
@@ -113,7 +113,7 @@ export default async function SiteVisitPage({
   return (
     <div>
       <p className="text-xs text-gray-400 font-mono mb-4">{c.case_number} · {c.property_address}</p>
-      <SiteVisitForm visit={visitData} caseId={caseId} />
+      <SiteVisitForm visit={visitData} caseId={caseId} propertyNature={c.property_nature} />
     </div>
   )
 }

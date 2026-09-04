@@ -241,6 +241,10 @@ model SiteVisit {
   future_life_yrs     Int?
   wiring_type         String?
   fittings_class      String?
+  // Phase 8.5 site-visit spec fields (report sections V/VII/VIII)
+  construction_spec_floorwise String?
+  electrical_installation     String?
+  plumbing_installation       String?
   wc_count            Int?
   washbasin_count     Int?
   water_pump          Boolean?

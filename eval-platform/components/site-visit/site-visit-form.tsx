@@ -4,17 +4,30 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { Textarea } from "@/components/ui/textarea"
 
 const CONDITION_OPTIONS = ["Poor", "Fair", "Good", "Very Good", "Excellent"]
-const PHOTO_CATEGORIES = [
+const BASE_PHOTO_CATEGORIES = [
+  { value: "owner_selfie", label: "Owner Selfie" },
   { value: "front_view", label: "Front View" },
   { value: "side_view", label: "Side View" },
   { value: "rear_view", label: "Rear View" },
   { value: "road_view", label: "Road View" },
+  { value: "gps_photo", label: "GPS Photo" },
   { value: "interior", label: "Interior" },
   { value: "boundary_wall", label: "Boundary Wall" },
   { value: "compound", label: "Compound" },
   { value: "neighbours", label: "Neighbours" },
   { value: "other", label: "Other" },
 ]
+
+// Workplace categories only surfaced for industrial cases.
+const INDUSTRIAL_PHOTO_CATEGORIES = [
+  { value: "factory", label: "Factory" },
+  { value: "showroom", label: "Showroom" },
+  { value: "admin_office", label: "Admin Office" },
+  { value: "office", label: "Office" },
+  { value: "staff_office", label: "Staff Office" },
+]
+
+const ALL_PHOTO_CATEGORIES = [...BASE_PHOTO_CATEGORIES, ...INDUSTRIAL_PHOTO_CATEGORIES]
 
 interface Photo {
   id: string
@@ -68,6 +81,9 @@ interface SiteVisitData {
   future_life_yrs: number | null
   wiring_type: string | null
   fittings_class: string | null
+  construction_spec_floorwise: string | null
+  electrical_installation: string | null
+  plumbing_installation: string | null
   wc_count: number | null
   washbasin_count: number | null
   water_pump: boolean | null
@@ -97,9 +113,14 @@ function toFormState(data: SiteVisitData): FormState {
 interface Props {
   visit: SiteVisitData
   caseId: string
+  propertyNature: string | null
 }
 
-export function SiteVisitForm({ visit, caseId }: Props) {
+export function SiteVisitForm({ visit, caseId, propertyNature }: Props) {
+  const photoCategories =
+    propertyNature === "industrial"
+      ? [...BASE_PHOTO_CATEGORIES, ...INDUSTRIAL_PHOTO_CATEGORIES]
+      : BASE_PHOTO_CATEGORIES
   const [form, setForm] = useState<FormState>(toFormState(visit))
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle")
   const [photos, setPhotos] = useState<Photo[]>([])
@@ -479,6 +500,7 @@ export function SiteVisitForm({ visit, caseId }: Props) {
         <div>
           {row("Building Type", textInput("building_type", "RCC / Load Bearing"))}
           {row("Construction Type", textInput("construction_type"))}
+          {row("Construction Spec (floor-wise)", textInput("construction_spec_floorwise", "e.g. GF RCC frame; FF ..."))}
           {row("Year Built", numInput("year_built", "e.g. 2005"))}
           {row("Number of Floors", numInput("floors_count"))}
           {row("Ground Floor Height (m)", numInput("gf_height_m"))}
@@ -500,6 +522,8 @@ export function SiteVisitForm({ visit, caseId }: Props) {
         <div>
           {row("Wiring Type", textInput("wiring_type", "e.g. Concealed / Open"))}
           {row("Fittings Class", textInput("fittings_class", "e.g. Standard / Superior"))}
+          {row("Electrical Installation", textInput("electrical_installation", "e.g. concealed, ordinary"))}
+          {row("Plumbing Installation", textInput("plumbing_installation", "e.g. 2 WC, 2 wash basins, 1 HP pump"))}
           {row("WC Count", numInput("wc_count"))}
           {row("Washbasin Count", numInput("washbasin_count"))}
           {row("Water Pump", yesNo("water_pump"))}
@@ -531,7 +555,7 @@ export function SiteVisitForm({ visit, caseId }: Props) {
                 onChange={(e) => setPhotoCategory(e.target.value)}
                 className="w-full rounded border border-gray-200 px-3 py-1.5 text-sm bg-white text-gray-900 focus:border-gray-400 focus:outline-none"
               >
-                {PHOTO_CATEGORIES.map((c) => (
+                {photoCategories.map((c) => (
                   <option key={c.value} value={c.value}>{c.label}</option>
                 ))}
               </select>
@@ -580,7 +604,7 @@ export function SiteVisitForm({ visit, caseId }: Props) {
             <div className="space-y-2">
               <p className="text-xs text-gray-500">
                 {photoFiles.length} photo{photoFiles.length > 1 ? "s" : ""} ready — will be tagged{" "}
-                <span className="font-medium">{PHOTO_CATEGORIES.find((c) => c.value === photoCategory)?.label}</span>.
+                <span className="font-medium">{ALL_PHOTO_CATEGORIES.find((c) => c.value === photoCategory)?.label}</span>.
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {photoFiles.map((f, i) => (
@@ -619,7 +643,7 @@ export function SiteVisitForm({ visit, caseId }: Props) {
                   />
                   <div className="px-2 py-1.5">
                     <p className="text-xs font-medium text-gray-600">
-                      {PHOTO_CATEGORIES.find((c) => c.value === photo.category)?.label ?? photo.category}
+                      {ALL_PHOTO_CATEGORIES.find((c) => c.value === photo.category)?.label ?? photo.category}
                     </p>
                     {photo.caption && (
                       <p className="text-xs text-gray-400 truncate">{photo.caption}</p>
