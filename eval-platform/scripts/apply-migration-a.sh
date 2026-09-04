@@ -17,7 +17,7 @@ MIG="$HERE/prisma/migrations/20260904000000_phase_8_5_additive_backfill/migratio
 [ -f "$MIG" ] || { echo "Migration file not found: $MIG"; exit 1; }
 
 echo "=== Pre-flight counts (real DB) ==="
-psql "$DATABASE_URL" -P pager=off -v ON_ERROR_STOP=1 <<'SQL'
+psql --dbname="$DATABASE_URL" -P pager=off -v ON_ERROR_STOP=1 <<'SQL'
 SELECT count(*) AS total,
   count(*) FILTER (WHERE case_type='third_party_purchase')                       AS third_party,
   count(*) FILTER (WHERE case_type IN ('present_owner','small_house','old_house')) AS present_owner_group,
@@ -27,7 +27,7 @@ SELECT count(*) AS total,
 FROM "Case";
 SQL
 
-read -r TOTAL UNMAPPED < <(psql "$DATABASE_URL" -tAX -F' ' -v ON_ERROR_STOP=1 -c \
+read -r TOTAL UNMAPPED < <(psql --dbname="$DATABASE_URL" -tAX -F' ' -v ON_ERROR_STOP=1 -c \
   "SELECT count(*), count(*) FILTER (WHERE case_type IS NOT NULL AND case_type NOT IN ('third_party_purchase','present_owner','small_house','old_house')) FROM \"Case\";")
 
 echo "guards -> total=${TOTAL:-?} unmapped=${UNMAPPED:-?}"
@@ -36,12 +36,12 @@ if [ "${TOTAL:-0}" -eq 0 ]; then
 fi
 if [ "${UNMAPPED:-0}" -ne 0 ]; then
   echo "HALT: ${UNMAPPED} unmapped case_type row(s). Nothing applied. Rows:"
-  psql "$DATABASE_URL" -P pager=off -c "SELECT id, case_number, case_type FROM \"Case\" WHERE case_type IS NOT NULL AND case_type NOT IN ('third_party_purchase','present_owner','small_house','old_house');"
+  psql --dbname="$DATABASE_URL" -P pager=off -c "SELECT id, case_number, case_type FROM \"Case\" WHERE case_type IS NOT NULL AND case_type NOT IN ('third_party_purchase','present_owner','small_house','old_house');"
   exit 1
 fi
 
 echo "=== Guards passed. Applying Migration A in ONE transaction ==="
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f "$MIG"
+psql --dbname="$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f "$MIG"
 echo
 echo "=== Migration A applied. Migration B NOT applied (parked). ==="
 echo "Then sync Prisma's ledger without re-running the SQL:"
