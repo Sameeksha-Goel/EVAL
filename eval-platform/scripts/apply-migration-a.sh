@@ -30,7 +30,11 @@ SQL
 read -r TOTAL UNMAPPED < <(psql --dbname="$DATABASE_URL" -tAX -F' ' -v ON_ERROR_STOP=1 -c \
   "SELECT count(*), count(*) FILTER (WHERE case_type IS NOT NULL AND case_type NOT IN ('third_party_purchase','present_owner','small_house','old_house')) FROM \"Case\";")
 
-echo "guards -> total=${TOTAL:-?} unmapped=${UNMAPPED:-?}"
+# Strip CR/whitespace (Windows psql appends \r) so the numeric guards below
+# compare cleanly instead of erroring out and failing open.
+TOTAL="$(printf %s "${TOTAL:-0}" | tr -cd 0-9)"; TOTAL="${TOTAL:-0}"
+UNMAPPED="$(printf %s "${UNMAPPED:-0}" | tr -cd 0-9)"; UNMAPPED="${UNMAPPED:-0}"
+echo "guards -> total=${TOTAL} unmapped=${UNMAPPED}"
 if [ "${TOTAL:-0}" -eq 0 ]; then
   echo "HALT: total cases = 0 (sanity guard). Nothing applied."; exit 1
 fi
