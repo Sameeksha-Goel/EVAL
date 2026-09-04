@@ -22,7 +22,9 @@ TS="$(date +%Y%m%d_%H%M%S)"
 DUMP="$OUT_DIR/eval_railway_${TS}.dump"
 
 echo "=== pg_dump (custom format) -> $DUMP ==="
-if ! pg_dump "$DATABASE_URL" -Fc --no-owner --no-acl -f "$DUMP"; then
+# Named --dbname flag (not a positional arg) so Git Bash / MINGW never treats
+# the URL or -Fc as a stray positional. All values double-quoted.
+if ! pg_dump -Fc --no-owner --no-acl --dbname="$DATABASE_URL" -f "$DUMP"; then
   echo "FAIL: pg_dump exited non-zero. Backup NOT usable." >&2
   rm -f "$DUMP"
   exit 1
