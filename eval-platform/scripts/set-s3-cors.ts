@@ -2,15 +2,17 @@ import "dotenv/config"
 import { S3Client, PutBucketCorsCommand } from "@aws-sdk/client-s3"
 
 const client = new S3Client({
-  region: process.env.AWS_REGION!,
+  region: process.env.S3_REGION ?? "us-east-1",
+  endpoint: process.env.S3_ENDPOINT!,
+  forcePathStyle: true,
   credentials: {
-    accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
+    accessKeyId: process.env.S3_ACCESS_KEY_ID!,
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY!,
   },
 })
 
 const command = new PutBucketCorsCommand({
-  Bucket: process.env.AWS_S3_BUCKET_NAME!,
+  Bucket: process.env.S3_BUCKET_NAME!,
   CORSConfiguration: {
     CORSRules: [
       {
@@ -26,7 +28,7 @@ const command = new PutBucketCorsCommand({
 
 client
   .send(command)
-  .then(() => console.log("CORS set successfully on bucket:", process.env.AWS_S3_BUCKET_NAME))
+  .then(() => console.log("CORS set successfully on bucket:", process.env.S3_BUCKET_NAME))
   .catch((err) => {
     console.error("Failed to set CORS:", err.message)
     process.exit(1)
