@@ -103,7 +103,8 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
     owner_name_full: ownerNames.join(" & "),
     ownership_type: ownerNames.length > 1 ? "Joint ownership" : "Individual ownership",
 
-    sale_deed_ref: `Sale deed sl.no. ${getField("e_stamp_cert_no")} dated ${getField("registration_date")}`,
+    // Registration serial is the deed's sl.no.; fall back to the stamp number for fields extracted before registration_no existed.
+    sale_deed_ref: `Sale deed sl.no. ${getField("registration_no") || getField("e_stamp_cert_no")} dated ${getField("registration_date")}`,
 
     property_description: siteVisit?.building_type
       ? `${siteVisit.building_type}. Freehold.`

@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk"
 import { prisma } from "@/lib/db/prisma"
 import { downloadFileBuffer } from "@/lib/storage/s3"
-import { getExtractionPrompt } from "./prompts"
+import { getExtractionPrompt, EXTRACTION_SCHEMA } from "./prompts"
 import type { Confidence } from "@prisma/client"
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
@@ -64,6 +64,8 @@ export async function extractDocumentFields(documentId: string): Promise<void> {
       // Thinking is on by default and counts toward max_tokens, so leave headroom for the JSON.
       max_tokens: 16000,
       messages: [{ role: "user", content }],
+      // Structured outputs: the response is guaranteed to match EXTRACTION_SCHEMA.
+      output_config: { format: { type: "json_schema", schema: EXTRACTION_SCHEMA } },
     })
 
     const stopReason = response.stop_reason as string | null
@@ -73,8 +75,8 @@ export async function extractDocumentFields(documentId: string): Promise<void> {
     // Content may start with a thinking block, so find the text block rather than using content[0].
     const textBlock = response.content.find((b) => b.type === "text")
     const rawText = textBlock && textBlock.type === "text" ? textBlock.text : ""
-    const cleaned = rawText.replace(/```json\n?/g, "").replace(/```\n?/g, "").trim()
-    const fields: RawField[] = JSON.parse(cleaned)
+    const parsed = JSON.parse(rawText) as { fields: RawField[] }
+    const fields: RawField[] = parsed.fields ?? []
 
     // Replace all existing fields for this document with fresh extraction
     await prisma.extractedField.deleteMany({ where: { document_id: documentId } })
