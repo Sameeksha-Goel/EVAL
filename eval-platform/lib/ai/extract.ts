@@ -60,12 +60,19 @@ export async function extractDocumentFields(documentId: string): Promise<void> {
         ]
 
     const response = await anthropic.messages.create({
-      model: "claude-sonnet-4-20250514",
-      max_tokens: 4000,
+      model: "claude-sonnet-5-5",
+      // Thinking is on by default and counts toward max_tokens, so leave headroom for the JSON.
+      max_tokens: 16000,
       messages: [{ role: "user", content }],
     })
 
-    const rawText = response.content[0].type === "text" ? response.content[0].text : ""
+    const stopReason = response.stop_reason as string | null
+    if (stopReason === "refusal") throw new Error("Model declined to process this document")
+    if (stopReason === "max_tokens") throw new Error("Extraction output was cut off (max_tokens reached)")
+
+    // Content may start with a thinking block, so find the text block rather than using content[0].
+    const textBlock = response.content.find((b) => b.type === "text")
+    const rawText = textBlock && textBlock.type === "text" ? textBlock.text : ""
     const cleaned = rawText.replace(/```json\n?/g, "").replace(/```\n?/g, "").trim()
     const fields: RawField[] = JSON.parse(cleaned)
 
