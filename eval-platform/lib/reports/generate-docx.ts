@@ -1,337 +1,305 @@
 import Docxtemplater from "docxtemplater"
 import PizZip from "pizzip"
-import ImageModule from "docxtemplater-image-module-free"
 import fs from "fs"
 import path from "path"
 import { prisma } from "@/lib/db/prisma"
-import { downloadFileBuffer } from "@/lib/storage/s3"
-import { formatIndianCurrency, numberToIndianWords, formatDate } from "@/lib/reports/generate-html"
-import { resolveRealisablePct, resolveDistressPct } from "@/lib/valuation/percentages"
+import { numberToIndianWords, formatDate } from "@/lib/reports/generate-html"
 
-// 10x10 white PNG, used as a placeholder when an attachment/photo is missing
-const PLACEHOLDER_IMAGE = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAFUlEQVR4nGP8//8/A27AhEduBEsDAKXjAxF9kqZqAAAAAElFTkSuQmCC",
-  "base64"
-)
+// Firm's own report format (Sections I–XIV + Declaration + Format F), built from a real signed report.
+const TEMPLATE = "public/templates/firm_report_template.docx"
 
-const IMAGE_SIZES: Record<string, [number, number]> = {
-  key_plan: [482, 648],
-  google_map: [482, 238],
-  circle_rate_doc: [482, 648],
-  photo_1: [216, 162],
-  photo_2: [216, 162],
-  photo_3: [216, 162],
-  photo_4: [216, 162],
-  photo_5: [216, 162],
+/** Indian grouping, 2 decimals: 25730000 -> "2,57,30,000.00". */
+const inr = (n: unknown) =>
+  Number(n ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+const NATURE: Record<string, string> = {
+  residential: "Residential",
+  commercial: "Commercial",
+  industrial: "Industrial",
+  agricultural: "Agricultural",
 }
+const PURPOSE: Record<string, string> = { housing_loan: "Housing Loan", cc_limit: "C.C. limit", lap: "Loan Against Property" }
+const STOREYS = ["", "Single", "Two", "Three", "Four", "Five", "Six"]
+const SQMT_PER_ACRE = 4046.856
 
-async function downloadByFileUrl(label: string, fileUrl: string | undefined): Promise<Buffer> {
-  if (fileUrl) {
-    let key = fileUrl
-    try {
-      key = new URL(fileUrl).pathname.slice(1)
-    } catch {
-      // fileUrl is not a full URL — treat it as a raw S3 key
-    }
-    console.log(`[report] ${label} file_url:`, fileUrl)
-    console.log(`[report] ${label} s3 key:`, key)
-    try {
-      const buf = await downloadFileBuffer(key)
-      console.log(`[report] ${label} download: success (${buf.length} bytes)`)
-      return buf
-    } catch (err) {
-      console.log(`[report] ${label} download: failed —`, err instanceof Error ? err.message : err)
-    }
-  } else {
-    console.log(`[report] ${label}: no file_url — using placeholder`)
+/** Shape of ValuationResult.calculation_inputs written by lib/valuation/adapter (Decimals as strings). */
+type Snapshot = {
+  input: {
+    netPlotAreaSqmt: string | number
+    constructionCircleRate: string | number
+    adoptedLandRate: string | number
+    floors: { ageYears?: number | null }[]
+    extraItems?: Item[]
+    amenities?: Item[]
+    miscellaneous?: Item[]
+    services?: Item[]
+    firmSettings: { realisablePct: string | number; distressPct: string | number; buildingTotalLifeYears: number }
   }
-  return PLACEHOLDER_IMAGE
+  result: {
+    circle: {
+      effectiveLandRate: string
+      totalAdjustmentPct: string
+      landValue: string
+      constructionArea: string
+      buildingValue: string
+      boundaryWallValue: string
+      guidelineValueRaw: string
+      guidelineValue: string
+    }
+    market: {
+      landValue: string
+      buildingValue: string
+      totalMarketValue: string
+      fairMarketValue: string
+      realisableValue: string
+      distressValue: string
+      floors: {
+        floorLabel: string
+        plinthAreaSqmt: string
+        replacementRate: string
+        replacement: string
+        depreciationPct: string
+        depreciation: string
+        netValue: string
+      }[]
+    }
+  }
 }
+type Item = { label: string; value: string | number }
 
 export async function generateDocxReport(caseId: string): Promise<Buffer> {
-  const caseData = await prisma.case.findUnique({
-    where: { id: caseId },
-    include: { firm: { include: { settings: true } } },
-  })
-  if (!caseData) throw new Error(`Case not found: ${caseId}`)
+  const c = await prisma.case.findUnique({ where: { id: caseId }, include: { firm: true } })
+  if (!c) throw new Error(`Case not found: ${caseId}`)
 
-  const [siteVisit, valInputs, valResults, extractedFields, documents] = await Promise.all([
-    prisma.siteVisit.findFirst({
-      where: { case_id: caseId },
-      include: { photos: { orderBy: { photo_order: "asc" }, take: 5 } },
-    }),
+  const [sv, vi, vr, fields, parcels] = await Promise.all([
+    prisma.siteVisit.findFirst({ where: { case_id: caseId } }),
     prisma.valuationInput.findFirst({ where: { case_id: caseId }, orderBy: { created_at: "desc" } }),
-    // Latest run only: an unordered findFirst could pick a stale calculation.
     prisma.valuationResult.findFirst({ where: { case_id: caseId }, orderBy: { calculated_at: "desc" } }),
     prisma.extractedField.findMany({ where: { case_id: caseId } }),
-    prisma.document.findMany({ where: { case_id: caseId } }),
+    prisma.landParcel.findMany({ where: { caseId }, orderBy: { sortOrder: "asc" } }),
   ])
 
-  console.log(
-    "[report] documents:",
-    documents.map((d) => ({ type: d.document_type, hasUrl: !!d.file_url }))
-  )
-  console.log("[report] site photos:", siteVisit?.photos?.length ?? 0)
-  console.log(
-    "[report] key_plan doc:",
-    documents.find((d) => d.document_type === "key_plan") ? "found — attempting download" : "no doc — using placeholder"
-  )
-  console.log(
-    "[report] google_map doc:",
-    documents.find((d) => d.document_type === "google_map") ? "found — attempting download" : "no doc — using placeholder"
-  )
-  console.log(
-    "[report] circle_rate_doc doc:",
-    documents.find((d) => d.document_type === "circle_rate_doc") ? "found — attempting download" : "no doc — using placeholder"
-  )
+  const snap = vr?.calculation_inputs as Snapshot | null
+  if (!snap?.result?.market) throw new Error("No valuation calculated yet: open Valuation and click Calculate first.")
+  const { input, result } = snap
+  const { circle, market } = result
 
-  function getField(fieldName: string): string {
-    const field = extractedFields.find((f) => f.field_name === fieldName)
-    if (!field) return ""
-    return field.verified_value || field.field_value || ""
+  const get = (name: string) => {
+    const f = fields.find((x) => x.field_name === name)
+    return (f?.verified_value || f?.field_value || "").trim()
   }
+  const multi = (v: string) => v.split(/\s*&\s*/).map((x) => x.trim()).filter(Boolean)
+  const nature = NATURE[c.property_nature ?? ""] ?? "Residential"
 
-  // Entries like "S/o N.K. Gupta" are a father's name typed into the owner list, not a second owner.
-  const RELATION = /^\s*(s|d|w)\s*\/\s*o\b/i
-  const ownerNames = (caseData.owner_names ?? []).map((n) => n.trim()).filter((n) => n && !RELATION.test(n))
-
-  const NATURE: Record<string, string> = {
-    residential: "Residential",
-    commercial: "Commercial",
-    industrial: "Industrial",
-    agricultural: "Agricultural",
+  // Owners: an "S/o X" entry typed into the owner list is the previous owner's father, not another owner.
+  const owners: { name: string; father?: string }[] = []
+  for (const raw of c.owner_names ?? []) {
+    const n = raw.trim()
+    const rel = n.match(/^(?:s|d|w)\s*\/\s*o\.?\s*(?:shri\s+)?(.+)$/i)
+    if (rel && owners.length) owners[owners.length - 1].father = rel[1]
+    else if (n) owners.push({ name: n })
   }
-  const nature = NATURE[caseData.property_nature ?? ""] ?? "Residential"
-
-  // The template already prints "Rs." before every amount, so strip the formatter's own prefix.
-  const money = (n: number) => formatIndianCurrency(n).replace(/^Rs\.\s*/, "")
-
-  // Engine snapshot from the latest calculation: effective circle rate + per-floor depreciation.
-  const snapshot = (valResults?.calculation_inputs ?? null) as {
-    result?: {
-      circle?: { effectiveLandRate?: string; totalAdjustmentPct?: string }
-      market?: { buildingValue?: string; floors?: { floorLabel: string; depreciationPct: string }[] }
-    }
-  } | null
-  const baseCircleRate = Number(valInputs?.land_circle_rate ?? 0)
-  const effectiveCircleRate = Number(snapshot?.result?.circle?.effectiveLandRate ?? baseCircleRate)
-  const upliftPct = Number(snapshot?.result?.circle?.totalAdjustmentPct ?? 0)
-  const landCircleRateWorking =
-    upliftPct > 0
-      ? `Rs. ${money(baseCircleRate)} + ${upliftPct}% = Rs. ${money(effectiveCircleRate)}`
-      : `Rs. ${money(effectiveCircleRate)}`
-
-  const floorDep = snapshot?.result?.market?.floors ?? []
-  const depreciationText =
-    floorDep.length === 0
-      ? "No building is valued."
-      : floorDep.every((f) => Number(f.depreciationPct) === 0)
-        ? "Depreciation: Nil, as assessed by the valuer."
-        : "Depreciation as assessed by the valuer: " +
-          floorDep.map((f) => `${f.floorLabel} ${Number(f.depreciationPct)}%`).join(", ") + "."
-
-  const netArea = caseData.netPlotAreaSqmt?.toString() ?? caseData.area_sqmt?.toString() ?? ""
+  const extractedFathers = multi(get("buyer_fathers")).map((f) => f.replace(/^s\s*\/\s*o\s*/i, ""))
+  owners.forEach((o, i) => (o.father ??= c.owner_fathers?.[i] || (owners.length === 1 ? extractedFathers[0] : undefined)))
+  const ownerFull = owners.map((o) => `Shri ${o.name}${o.father ? ` S/o Shri ${o.father}` : ""}`).join(" & ")
+  // ponytail: account name parsed from the free-text purpose; add a Case field if this misses real cases.
+  const account = c.purpose_of_val?.match(/M\/S\.?\s+[^,.;]+/i)?.[0].trim().toUpperCase() ?? ""
 
   // Deeds: registration_no / registration_date hold one entry per deed, joined with " & ".
-  const splitMulti = (v: string) => v.split(/\s*&\s*/).map((x) => x.trim()).filter(Boolean)
-  const regNos = splitMulti(getField("registration_no")).map((r) => r.replace(/\s*\(.*\)\s*$/, ""))
-  const regDates = splitMulti(getField("registration_date")).map((d) => d.replace(/\//g, "."))
-  const deedRefs = regNos.map((no, i) => `sale deed no. ${no}${regDates[i] ? ` dated ${regDates[i]}` : ""}`)
-  const saleDeedDocs = documents.filter((d) => d.document_type === "sale_deed").length
-  const titleDeedCount = deedRefs.length || saleDeedDocs || 1
-  const subRegistrar = getField("sub_registrar_office")
-  const titleDeedText = deedRefs.length
-    ? `The relevant document${deedRefs.length > 1 ? "s" : ""} for the subject property in the opinion of this valuer ${deedRefs.length > 1 ? "are" : "is"} ${deedRefs.join(" and ")}, registered in the office of ${subRegistrar || "the Sub-Registrar"}.`
-    : "Registration details of the title deed are to be verified from the original document."
+  const regNos = multi(get("registration_no")).map((r) => r.replace(/\s*\(.*\)\s*$/, ""))
+  const regDates = multi(get("registration_date")).map((d) => d.replace(/\//g, "."))
+  const dateKey = (d = "") => d.split(".").reverse().join("")
+  const deeds = regNos
+    .map((no, i) => ({ no, date: regDates[i] ?? "" }))
+    .sort((a, b) => dateKey(a.date).localeCompare(dateKey(b.date)))
+  const deedsText = deeds.length
+    ? deeds.map((d, i) => `${i + 1}. Sale deed sl.no. ${d.no}${d.date ? ` dated ${d.date}` : ""}`).join("\n")
+    : "Details to be verified from the original title deed."
 
-  // Approved map: from a map-certificate extraction if there is one; otherwise say so (never a placeholder number).
-  const mapRef = [getField("permit_no"), getField("permit_date") && `dated ${getField("permit_date")}`].filter(Boolean).join(" ")
-  const approvedMapRef = mapRef ? `Approved map no. ${mapRef}` : "Not available in the documents provided"
+  // Areas
+  const net = Number(input.netPlotAreaSqmt)
+  const roadWidening = Number(c.roadWideningDeductionSqmt ?? 0)
+  const parcelRows = parcels.map((p, i) => {
+    const sqmt = Number(p.areaSqmt)
+    return {
+      sn: `(${["i", "ii", "iii", "iv", "v", "vi", "vii", "viii"][i] ?? i + 1})`,
+      deed_no: "",
+      owner: p.ownerNames.join(" & "),
+      khasra: p.khasraNo ?? p.plotNo ?? "",
+      area_acre: (sqmt / SQMT_PER_ACRE).toFixed(2),
+      area_sqmt: inr(sqmt),
+      sqmt,
+    }
+  })
+  const parcelsTotal = parcelRows.reduce((s, p) => s + p.sqmt, 0)
+  const deedArea = parcelsTotal || Number(c.totalPlotAreaSqmt ?? 0) || Number(get("area_sqmt")) || 0
+  const mapArea = Number(get("total_plot_area_from_map")) || 0
 
-  const realisablePct = resolveRealisablePct(valInputs, caseData.firm.settings) * 100
-  const distressPct = resolveDistressPct(valInputs, caseData.firm.settings) * 100
-  const pctText = (n: number) => String(Math.round(n * 100) / 100)
+  // Building
+  const floorRows = market.floors.map((f, i) => {
+    const age = input.floors[i]?.ageYears
+    return {
+      sn: `${i + 1}.`,
+      label: f.floorLabel,
+      plinth: inr(f.plinthAreaSqmt),
+      age: age != null ? `${age} Year` : "—",
+      rate: inr(f.replacementRate),
+      replacement: inr(f.replacement),
+      depreciation: Number(f.depreciationPct) === 0 ? "Nil" : inr(f.depreciation),
+      net: inr(f.netValue),
+    }
+  })
+  const storeys = market.floors.filter((f) => !/terrace|mumty|basement/i.test(f.floorLabel)).length
+  const description = storeys ? `${STOREYS[storeys] ?? storeys} storeyed ${nature} building.` : `${nature} plot.`
+  const plinthTotal = Number(circle.constructionArea)
+  const groundFloor = market.floors.find((f) => /g\.?\s*f/i.test(f.floorLabel)) ?? market.floors[0]
+  const totalLife = input.firmSettings.buildingTotalLifeYears
+  const age = input.floors[0]?.ageYears ?? (sv?.year_built ? new Date().getFullYear() - sv.year_built : null)
 
-  const deedBoundary = (name: string) => getField(name) || "Not mentioned"
+  // Part C: every lump-sum item the engine added to the market value.
+  const items = [...(input.extraItems ?? []), ...(input.amenities ?? []), ...(input.miscellaneous ?? []), ...(input.services ?? [])]
+  const itemRows = items.map((it, i) => ({
+    sn: `${i + 1}.`,
+    label: it.label.trim(),
+    qty: "One Job",
+    rate: "L.Sum",
+    replacement: inr(it.value),
+    depreciation: "Nil",
+    net: inr(it.value),
+  }))
+  const itemsTotal = items.reduce((s, it) => s + Number(it.value), 0)
 
+  // Circle rate
+  const eff = Number(circle.effectiveLandRate)
+  const uplift = Number(circle.totalAdjustmentPct)
+  const baseRate = uplift ? eff / (1 + uplift / 100) : eff
+  const circleWorking = uplift ? `Rs. ${inr(baseRate)} + ${uplift}% = Rs. ${inr(eff)} per Sqmt.` : `Rs. ${inr(eff)} per Sqmt.`
+  const cc = Number(input.constructionCircleRate)
+  const mult = Number(vi?.construction_circle_multiplier ?? 0)
+  const bw = Number(circle.boundaryWallValue)
+  const cls = vi?.construction_class ?? "Construction"
 
-  const templateData = {
-    date_valuation: formatDate(caseData.date_valuation ?? new Date()),
-    date_inspection: formatDate(caseData.date_inspection ?? siteVisit?.visited_at ?? null),
-    date_appointment: formatDate(caseData.date_received),
+  // Site
+  const yes = (b: boolean | null | undefined) => (b ? "Yes" : "No")
+  const siteBounds = { east: sv?.boundary_east, west: sv?.boundary_west, north: sv?.boundary_north, south: sv?.boundary_south }
+  const road = Object.values(siteBounds).find((b) => b && /road/i.test(b))
+  const deedBounds = (["east", "west", "north", "south"] as const)
+    .map((k) => [k, get(`boundary_${k}`)] as const)
+    .filter(([, v]) => v)
+  const dim = (m: number | null | undefined) => (m != null ? `${m} m.` : "—")
+  const map = [get("permit_no"), get("permit_date") && `dated ${get("permit_date")}`].filter(Boolean).join(" ")
 
-    purpose_of_valuation:
-      `Valuation Report to determine the Market Value ` +
-      `of the property for ${caseData.bank_name}, ${caseData.bank_branch}.`,
+  const saleConsideration = Number(get("sale_consideration")) || 0
+  const stampDuty = Number(get("stamp_duty_amount")) || 0
+  const dateValuation = formatDate(c.date_valuation ?? new Date())
 
-    owner_name_full: ownerNames.join(" & "),
-    ownership_type: ownerNames.length > 1 ? "Joint ownership" : "Individual ownership",
-
-    // Registration serial is the deed's sl.no.; fall back to the stamp number for fields extracted before registration_no existed.
-    sale_deed_ref: deedRefs.length
-      ? deedRefs.map((r) => r.charAt(0).toUpperCase() + r.slice(1)).join(" & ")
-      : `Sale deed sl.no. ${getField("e_stamp_cert_no")} dated ${getField("registration_date")}`,
-
-    property_description: siteVisit?.building_type
-      ? `${nature} property, ${siteVisit.building_type}. Freehold.`
-      : `${nature} property. Freehold.`,
-
-    // Template has one row per area type; only the matching row is answered.
-    area_residential: nature === "Residential" ? "Residential Area" : "N.A.",
-    area_commercial: nature === "Commercial" ? "Commercial Area" : "N.A.",
-    area_industrial: nature === "Industrial" ? "Industrial Area" : "N.A.",
+  const data = {
+    valuer_name: c.firm.valuer_name ?? "",
+    date_inspection: formatDate(c.date_inspection ?? sv?.visited_at ?? null),
+    date_valuation: dateValuation,
+    date_appointment: formatDate(c.date_received),
+    deeds_text: deedsText,
+    owner_full: ownerFull,
+    owner_mobile_line: "",
+    account_name: account,
+    account_clause: account ? ` On account of ${account}` : "",
+    bank_full: [c.bank_name, c.bank_branch].filter(Boolean).join(", ") + ".",
+    appointing_text: `For ${PURPOSE[c.purpose_of_valuation ?? ""] ?? "valuation"}, ${[c.bank_name, c.bank_branch].filter(Boolean).join(", ")}.`,
+    occupancy: /self|owner/i.test(sv?.occupancy_status ?? "") ? "Occupied by owner." : (sv?.occupancy_status ?? "—"),
+    property_description: description,
+    property_address: (c.property_address ?? "").replace(/([^.])\s*$/, "$1."),
+    city: c.district ?? "",
+    area_type: `${nature} area`,
     type_of_use: nature,
-    building_type_of_use: `${nature} building.`,
-    approved_map_ref: approvedMapRef,
-    depreciation_text: depreciationText,
-    title_deed_count: String(titleDeedCount),
-    title_deed_text: titleDeedText,
-    realisable_pct: pctText(realisablePct),
-    distress_pct: pctText(distressPct),
-    distress_discount_pct: pctText(100 - distressPct),
+    locality_type: sv?.locality_type ?? "—",
+    surrounding_use: sv?.surrounding_use ? `${sv.surrounding_use} Area` : "—",
+    surrounding_land_use: sv?.surrounding_use ?? "—",
+    gps_lat: sv?.gps_lat ?? "",
+    gps_lng: sv?.gps_lng ?? "",
 
-    scope_of_valuation: "Good location",
+    area_deeds_line: deedArea ? `${inr(deedArea)} Sqmt.  (As per deeds)` : "",
+    area_map_line: mapArea ? `${inr(mapArea)} Sqmt.    (As per map)` : "",
+    road_widening_area: roadWidening ? `${inr(roadWidening)} Sqmt.` : "Nil",
+    net_area_working: roadWidening
+      ? `${inr(net + roadWidening)} – ${inr(roadWidening)} = ${inr(net)} Sqmt.`
+      : `${inr(net)} Sqmt.`,
+    net_area: inr(net),
+    parcels: parcelRows,
+    parcels_total_acre: parcelsTotal ? (parcelsTotal / SQMT_PER_ACRE).toFixed(2) : "",
+    parcels_total_sqmt: parcelsTotal ? inr(parcelsTotal) : "",
+    survey_no: c.plot_number ? `${get("khata_number") ? "Khasra" : "Plot"} No. ${c.plot_number}` : "—",
 
-    bank_name_full: `${caseData.bank_name}, ${caseData.bank_branch}.`,
+    abutting_road_text: road ? `Abutting on ${road}` : "—",
+    road_access_text: road ? `Yes, ${road}.` : yes(sv?.road_available),
+    dim_deed: "Not mentioned", // deed dimensions are not extracted
+    dim_east_site: dim(sv?.dim_east_m),
+    dim_west_site: dim(sv?.dim_west_m),
+    dim_north_site: dim(sv?.dim_north_m),
+    dim_south_site: dim(sv?.dim_south_m),
+    adjoining_deed_text: deedBounds.length
+      ? deedBounds.map(([k, v]) => `${k[0].toUpperCase()}${k.slice(1)}: ${v}`).join("\n")
+      : "Not mentioned",
+    adj_east: siteBounds.east ?? "—",
+    adj_west: siteBounds.west ?? "—",
+    adj_north: siteBounds.north ?? "—",
+    adj_south: siteBounds.south ?? "—",
 
-    bank_purpose_text:
-      `For ${caseData.purpose_of_val ?? "Home Loan"}, ` +
-      `The Branch Manager of ${caseData.bank_name}, ${caseData.bank_branch}.`,
+    plinth_total: inr(plinthTotal),
+    carpet_area: inr(plinthTotal * 0.8), // firm convention: carpet = 80% of plinth
+    ground_coverage: groundFloor ? inr(groundFloor.plinthAreaSqmt) : "—",
+    far_consumed: net ? (plinthTotal / net).toFixed(2) : "—",
+    maps_text: map ? `1. Approved map no. ${map}` : "N.A.",
+    map_authority: get("authority_name") || "—",
 
-    property_address: caseData.property_address ?? "",
-    plot_number: caseData.plot_number ?? "",
-    city: caseData.district ?? "Moradabad",
-    district: caseData.district ?? "",
+    water: yes(sv?.water_available),
+    sewerage: yes(sv?.sewerage_available),
+    power: yes(sv?.power_available),
+    civic_distance: sv?.civic_distance_km != null ? sv.civic_distance_km.toFixed(2) : "—",
+    comparable_text: vi?.comparable_found ? (vi.comparable_ref ?? "Available") : "Not available",
+    construction_class: vi?.construction_class ?? sv?.construction_type ?? "—",
+    construction_type: sv?.construction_type ?? "—",
+    age_text: age != null ? `${age} Years (Residual age ${totalLife - age} years)` : "—",
+    total_life: totalLife,
+    common_facilities: yes(sv?.water_pump || sv?.has_lift),
+    // ponytail: no site-visit fields for these yet; valuer fills them in Word.
+    air_conditioning: "—",
+    fire_fighting: "—",
+    rain_water: "—",
 
-    area_sqmt: netArea,
-    area_classification: "Middle class",
-    jurisdiction: "Corporation Limit",
+    circle_rate_line: `${vi?.circle_rate_ref ?? "Guideline rate"}  :  ${circleWorking}`,
+    circle_rate_working: circleWorking,
+    construction_circle_line: mult
+      ? `(${cls})  :  Rs. ${inr(cc / mult)} x ${mult.toFixed(2)} = Rs. ${inr(cc)} per Sqmt.`
+      : `(${cls})  :  Rs. ${inr(cc)} per Sqmt.`,
+    guideline_formula: `(${inr(net)} X ${inr(eff)}) + (${inr(plinthTotal)} X ${inr(cc)})${bw ? ` + ${inr(bw)}` : ""}`,
+    guideline_terms: `Rs. ${inr(circle.landValue)} + Rs. ${inr(circle.buildingValue)}${bw ? ` + Rs. ${inr(bw)}` : ""}`,
+    guideline_raw: inr(circle.guidelineValueRaw),
+    guideline_value: inr(circle.guidelineValue),
+    guideline_words: numberToIndianWords(Number(circle.guidelineValue)),
 
-    // Deed columns show only what the deed says; site values never fill them in.
-    boundary_north_deed: deedBoundary("boundary_north"),
-    boundary_south_deed: deedBoundary("boundary_south"),
-    boundary_east_deed: deedBoundary("boundary_east"),
-    boundary_west_deed: deedBoundary("boundary_west"),
-    boundary_north_site: siteVisit?.boundary_north ?? "",
-    boundary_south_site: siteVisit?.boundary_south ?? "",
-    boundary_east_site: siteVisit?.boundary_east ?? "",
-    boundary_west_site: siteVisit?.boundary_west ?? "",
+    adopted_rate: inr(input.adoptedLandRate),
+    market_rate_basis: vi?.market_rate_basis ?? "",
+    market_land_value: inr(market.landValue),
+    floors: floorRows,
+    building_total: inr(market.buildingValue),
+    items: itemRows,
+    items_total: inr(itemsTotal),
+    market_total_raw: inr(market.totalMarketValue),
+    fair_market_value: inr(market.fairMarketValue),
+    fmv_words: numberToIndianWords(Number(market.fairMarketValue)),
 
-    // Deed dimensions are not extracted yet, so the deed column must not copy the site measurements.
-    dim_north_deed: "Not mentioned",
-    dim_south_deed: "Not mentioned",
-    dim_east_deed: "Not mentioned",
-    dim_west_deed: "Not mentioned",
-    dim_north_site: siteVisit?.dim_north_m?.toString() ?? "",
-    dim_south_site: siteVisit?.dim_south_m?.toString() ?? "",
-    dim_east_site: siteVisit?.dim_east_m?.toString() ?? "",
-    dim_west_site: siteVisit?.dim_west_m?.toString() ?? "",
-
-    gps_lat: siteVisit?.gps_lat?.toString() ?? "",
-    gps_lng: siteVisit?.gps_lng?.toString() ?? "",
-
-    locality_character: siteVisit?.locality_type ?? "",
-    surrounding_use: siteVisit?.surrounding_use ?? "",
-    flooding_risk: siteVisit?.flooding_risk ? "Yes" : "No",
-    civic_distance: siteVisit?.civic_distance_km?.toString() ?? "",
-    plot_shape: siteVisit?.plot_shape ?? "",
-    corner_plot: siteVisit?.is_corner_plot ? "Corner plot" : "Intermittent plot",
-    road_type: siteVisit?.road_type ?? "",
-    road_available: siteVisit?.road_available ? "Yes" : "No",
-    road_width: "",
-    road_width_over20ft: siteVisit?.road_width_over20ft ? "More than 20'0\"" : "Less than 20'0\"",
-    is_landlocked: siteVisit?.is_landlocked ? "Yes" : "No",
-    water_available: siteVisit?.water_available ? "Yes" : "No",
-    sewerage_available: siteVisit?.sewerage_available ? "Yes" : "No",
-    power_available: siteVisit?.power_available ? "Yes" : "No",
-    occupancy_status: siteVisit?.occupancy_status ?? "",
-
-    land_circle_rate: money(Number(valInputs?.land_circle_rate ?? 0)),
-    // Tag name kept for the template; value is the engine's applied rate (uplift only if a rule fired).
-    land_circle_rate_plus10: money(effectiveCircleRate),
-    land_circle_rate_working: landCircleRateWorking,
-    adopted_land_rate: money(Number(valInputs?.adopted_land_rate ?? 0)),
-
-    glr_land_value: money(Number(valResults?.circle_land_value ?? 0)),
-    glr_building_value: money(Number(valResults?.circle_building_value ?? 0)),
-    glr_total: money(Number(valResults?.guideline_value ?? 0)),
-    guideline_value: money(Number(valResults?.guideline_value ?? 0)),
-
-    pmr_land_value: money(Number(valResults?.market_land_value ?? 0)),
-    // All floors from the engine (G.F.+F.F. columns alone would drop a terrace/basement).
-    pmr_building_value: money(
-      snapshot?.result?.market?.buildingValue != null
-        ? Number(snapshot.result.market.buildingValue)
-        : Number(valResults?.market_gf_value ?? 0) + Number(valResults?.market_ff_value ?? 0)
-    ),
-    pmr_total: money(Number(valResults?.total_market_value ?? 0)),
-
-    amenities_total: "0.00",
-    services_total: money(Number(valResults?.market_services_value ?? 0)),
-
-    fair_market_value: money(Number(valResults?.fair_market_value ?? 0)),
-    realisable_value: money(Number(valResults?.realisable_value ?? 0)),
-    distress_value: money(Number(valResults?.distress_value ?? 0)),
-
-    fmv_in_words: numberToIndianWords(Number(valResults?.fair_market_value ?? 0)),
-    realisable_in_words: numberToIndianWords(Number(valResults?.realisable_value ?? 0)),
-    distress_in_words: numberToIndianWords(Number(valResults?.distress_value ?? 0)),
-
+    purchase_dates: deeds.map((d) => d.date).filter(Boolean).join(" & ") || "—",
+    purchase_price: saleConsideration ? inr(saleConsideration) : "—",
+    // Book value = consideration + stamp duty (matches the firm's signed reports).
+    book_value: saleConsideration ? inr(saleConsideration + stampDuty) : "—",
+    realisable_value: inr(market.realisableValue),
+    realisable_pct: Number(input.firmSettings.realisablePct),
+    distress_value: inr(market.distressValue),
+    distress_pct: Number(input.firmSettings.distressPct),
   }
 
-  const photos = siteVisit?.photos ?? []
-
-  const [keyPlanBuf, googleMapBuf, circleRateBuf, photo1, photo2, photo3, photo4, photo5] = await Promise.all([
-    downloadByFileUrl("key_plan", documents.find((d) => d.document_type === "key_plan")?.file_url),
-    downloadByFileUrl("google_map", documents.find((d) => d.document_type === "google_map")?.file_url),
-    downloadByFileUrl("circle_rate_doc", documents.find((d) => d.document_type === "circle_rate_doc")?.file_url),
-    downloadByFileUrl("photo_1", photos[0]?.file_url),
-    downloadByFileUrl("photo_2", photos[1]?.file_url),
-    downloadByFileUrl("photo_3", photos[2]?.file_url),
-    downloadByFileUrl("photo_4", photos[3]?.file_url),
-    downloadByFileUrl("photo_5", photos[4]?.file_url),
-  ])
-
-  const imageBuffers: Record<string, Buffer> = {
-    key_plan: keyPlanBuf,
-    google_map: googleMapBuf,
-    circle_rate_doc: circleRateBuf,
-    photo_1: photo1,
-    photo_2: photo2,
-    photo_3: photo3,
-    photo_4: photo4,
-    photo_5: photo5,
-  }
-
-  const imageModule = new ImageModule({
-    centered: false,
-    fileType: "docx",
-    getImage: (_tagValue: unknown, tagName: string) => imageBuffers[tagName] ?? PLACEHOLDER_IMAGE,
-    getSize: (_img: Buffer, _tagValue: unknown, tagName: string) => IMAGE_SIZES[tagName] ?? [400, 300],
-  })
-
-  const templatePath = path.join(process.cwd(), "public/templates/valuation_template_final_2.docx")
-  const templateContent = fs.readFileSync(templatePath)
-  const zip = new PizZip(templateContent)
-
-  const doc = new Docxtemplater(zip, {
-    modules: [imageModule],
-    paragraphLoop: true,
-    linebreaks: true,
-    nullGetter: () => "",
-  })
-
-  doc.render({
-    ...templateData,
-    key_plan: "1",
-    google_map: "1",
-    circle_rate_doc: "1",
-    photo_1: "1",
-    photo_2: "1",
-    photo_3: "1",
-    photo_4: "1",
-    photo_5: "1",
-  })
-
+  const zip = new PizZip(fs.readFileSync(path.join(process.cwd(), TEMPLATE)))
+  const doc = new Docxtemplater(zip, { paragraphLoop: true, linebreaks: true, nullGetter: () => "" })
+  doc.render(data)
   return doc.getZip().generate({ type: "nodebuffer", compression: "DEFLATE" })
 }

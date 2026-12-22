@@ -43,7 +43,13 @@ export async function POST(
   if (!c || c.firm_id !== session.user.firm_id)
     return NextResponse.json({ error: "Not found" }, { status: 404 })
 
-  const buffer = await generateDocxReport(caseId)
+  let buffer: Buffer
+  try {
+    buffer = await generateDocxReport(caseId)
+  } catch (err) {
+    console.error("[report/POST]", err)
+    return NextResponse.json({ error: err instanceof Error ? err.message : "Report generation failed." }, { status: 400 })
+  }
 
   const version = (await prisma.report.count({ where: { case_id: caseId } })) + 1
   const s3Key = `reports/${c.firm_id}/${caseId}/report-v${version}.docx`
@@ -58,7 +64,7 @@ export async function POST(
     data: {
       case_id: caseId,
       version,
-      template_used: "docx-v1",
+      template_used: "firm-v1",
       file_url: s3Key,
       status: "draft",
       generated_at: new Date(),
