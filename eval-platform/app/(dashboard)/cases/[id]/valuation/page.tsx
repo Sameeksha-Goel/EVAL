@@ -1,7 +1,28 @@
 import { auth } from "@/auth"
 import { prisma } from "@/lib/db/prisma"
 import Link from "next/link"
-import { ValuationForm } from "@/components/valuation/valuation-form"
+import { ValuationForm, type DetailResults } from "@/components/valuation/valuation-form"
+
+/** Rebuild the per-floor working from the stored engine snapshot (Decimals were saved as strings). */
+function detailFromSnapshot(snapshot: unknown): DetailResults | null {
+  const r = (snapshot as { result?: { circle?: Record<string, unknown>; market?: { floors?: Record<string, unknown>[] } } })
+    ?.result
+  if (!r?.circle || !Array.isArray(r.market?.floors)) return null
+  const num = (v: unknown) => Number(v ?? 0)
+  return {
+    effective_land_circle_rate: num(r.circle.effectiveLandRate),
+    construction_area: num(r.circle.constructionArea),
+    floors: r.market.floors.map((f) => ({
+      floorLabel: String(f.floorLabel ?? ""),
+      plinthAreaSqmt: num(f.plinthAreaSqmt),
+      replacementRate: num(f.replacementRate),
+      replacement: num(f.replacement),
+      depreciationPct: num(f.depreciationPct),
+      netValue: num(f.netValue),
+      suggestedDepreciationPct: f.suggestedDepreciationPct == null ? null : num(f.suggestedDepreciationPct),
+    })),
+  }
+}
 
 export default async function ValuationPage({
   params,
@@ -19,6 +40,8 @@ export default async function ValuationPage({
       firm_id: true,
       case_number: true,
       area_sqmt: true,
+      netPlotAreaSqmt: true,
+      firm: { select: { settings: { select: { realisablePct: true, distressPct: true } } } },
     },
   })
 
@@ -33,7 +56,7 @@ export default async function ValuationPage({
     )
   }
 
-  const [siteVisit, inputs, dbResults] = await Promise.all([
+  const [siteVisit, inputs, dbResults, savedFloors] = await Promise.all([
     prisma.siteVisit.findFirst({
       where: { case_id: caseId },
       select: {
@@ -51,7 +74,35 @@ export default async function ValuationPage({
       where: { case_id: caseId },
       orderBy: { calculated_at: "desc" },
     }),
+    prisma.buildingFloor.findMany({ where: { caseId }, orderBy: { sortOrder: "asc" } }),
   ])
+
+  // Engine reads BuildingFloor rows. Until a case has some, pre-fill from the
+  // legacy site-visit plinth areas + GF/FF rates so the valuer only reviews.
+  const age =
+    siteVisit?.year_built != null ? Math.max(0, new Date().getFullYear() - siteVisit.year_built) : null
+  const initialFloors =
+    savedFloors.length > 0
+      ? savedFloors.map((f) => ({
+          floorLabel: f.floorLabel,
+          plinthAreaSqmt: f.plinthAreaSqmt.toNumber(),
+          replacementRate: f.replacementRate.toNumber(),
+          depreciationPct: f.depreciationPct.toNumber(),
+          ageYears: f.ageYears,
+        }))
+      : [
+          { label: "G.F.", area: siteVisit?.gf_plinth_sqmt, rate: inputs?.gf_construction_rate },
+          { label: "F.F.", area: siteVisit?.ff_plinth_sqmt, rate: inputs?.ff_construction_rate },
+        ]
+          .filter((f) => f.area != null && f.area > 0)
+          .map((f) => ({
+            floorLabel: f.label,
+            plinthAreaSqmt: f.area as number,
+            replacementRate: f.rate ?? null,
+            depreciationPct: inputs?.depreciation_override?.toNumber() ?? 0,
+            ageYears: age,
+          }))
+  const floorsArePrefilled = savedFloors.length === 0 && initialFloors.length > 0
 
   const initialResults = dbResults
     ? {
@@ -83,6 +134,8 @@ export default async function ValuationPage({
         gf_construction_rate: inputs.gf_construction_rate,
         ff_construction_rate: inputs.ff_construction_rate,
         boundary_wall_value: inputs.boundary_wall_value,
+        depreciation_override: inputs.depreciation_override?.toNumber() ?? null,
+        comparable_found: inputs.comparable_found,
         extra_items: inputs.extra_items,
         amenities: inputs.amenities,
         miscellaneous: inputs.miscellaneous,
@@ -109,6 +162,15 @@ export default async function ValuationPage({
       <ValuationForm
         caseId={caseId}
         caseNumber={c.case_number}
+        initialDetail={dbResults ? detailFromSnapshot(dbResults.calculation_inputs) : null}
+        initialNetPlotArea={c.netPlotAreaSqmt?.toNumber() ?? c.area_sqmt ?? null}
+        initialFloors={initialFloors}
+        floorsArePrefilled={floorsArePrefilled}
+        percentages={{
+          // Same precedence as the engine: per-case override -> firm setting -> default.
+          realisable: inputs?.realisable_pct?.toNumber() ?? c.firm.settings?.realisablePct.toNumber() ?? 85,
+          distress: inputs?.distress_pct?.toNumber() ?? c.firm.settings?.distressPct.toNumber() ?? 75,
+        }}
         siteContext={{
           area_sqmt: c.area_sqmt,
           gf_plinth_sqmt: siteVisit?.gf_plinth_sqmt ?? null,

@@ -6,6 +6,7 @@ import path from "path"
 import { prisma } from "@/lib/db/prisma"
 import { downloadFileBuffer } from "@/lib/storage/s3"
 import { formatIndianCurrency, numberToIndianWords, formatDate } from "@/lib/reports/generate-html"
+import { resolveRealisablePct, resolveDistressPct } from "@/lib/valuation/percentages"
 
 // 10x10 white PNG, used as a placeholder when an attachment/photo is missing
 const PLACEHOLDER_IMAGE = Buffer.from(
@@ -50,7 +51,7 @@ async function downloadByFileUrl(label: string, fileUrl: string | undefined): Pr
 export async function generateDocxReport(caseId: string): Promise<Buffer> {
   const caseData = await prisma.case.findUnique({
     where: { id: caseId },
-    include: { firm: true },
+    include: { firm: { include: { settings: true } } },
   })
   if (!caseData) throw new Error(`Case not found: ${caseId}`)
 
@@ -59,8 +60,9 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
       where: { case_id: caseId },
       include: { photos: { orderBy: { photo_order: "asc" }, take: 5 } },
     }),
-    prisma.valuationInput.findFirst({ where: { case_id: caseId } }),
-    prisma.valuationResult.findFirst({ where: { case_id: caseId } }),
+    prisma.valuationInput.findFirst({ where: { case_id: caseId }, orderBy: { created_at: "desc" } }),
+    // Latest run only: an unordered findFirst could pick a stale calculation.
+    prisma.valuationResult.findFirst({ where: { case_id: caseId }, orderBy: { calculated_at: "desc" } }),
     prisma.extractedField.findMany({ where: { case_id: caseId } }),
     prisma.document.findMany({ where: { case_id: caseId } }),
   ])
@@ -89,11 +91,73 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
     return field.verified_value || field.field_value || ""
   }
 
-  const ownerNames = caseData.owner_names ?? []
+  // Entries like "S/o N.K. Gupta" are a father's name typed into the owner list, not a second owner.
+  const RELATION = /^\s*(s|d|w)\s*\/\s*o\b/i
+  const ownerNames = (caseData.owner_names ?? []).map((n) => n.trim()).filter((n) => n && !RELATION.test(n))
+
+  const NATURE: Record<string, string> = {
+    residential: "Residential",
+    commercial: "Commercial",
+    industrial: "Industrial",
+    agricultural: "Agricultural",
+  }
+  const nature = NATURE[caseData.property_nature ?? ""] ?? "Residential"
+
+  // The template already prints "Rs." before every amount, so strip the formatter's own prefix.
+  const money = (n: number) => formatIndianCurrency(n).replace(/^Rs\.\s*/, "")
+
+  // Engine snapshot from the latest calculation: effective circle rate + per-floor depreciation.
+  const snapshot = (valResults?.calculation_inputs ?? null) as {
+    result?: {
+      circle?: { effectiveLandRate?: string; totalAdjustmentPct?: string }
+      market?: { buildingValue?: string; floors?: { floorLabel: string; depreciationPct: string }[] }
+    }
+  } | null
+  const baseCircleRate = Number(valInputs?.land_circle_rate ?? 0)
+  const effectiveCircleRate = Number(snapshot?.result?.circle?.effectiveLandRate ?? baseCircleRate)
+  const upliftPct = Number(snapshot?.result?.circle?.totalAdjustmentPct ?? 0)
+  const landCircleRateWorking =
+    upliftPct > 0
+      ? `Rs. ${money(baseCircleRate)} + ${upliftPct}% = Rs. ${money(effectiveCircleRate)}`
+      : `Rs. ${money(effectiveCircleRate)}`
+
+  const floorDep = snapshot?.result?.market?.floors ?? []
+  const depreciationText =
+    floorDep.length === 0
+      ? "No building is valued."
+      : floorDep.every((f) => Number(f.depreciationPct) === 0)
+        ? "Depreciation: Nil, as assessed by the valuer."
+        : "Depreciation as assessed by the valuer: " +
+          floorDep.map((f) => `${f.floorLabel} ${Number(f.depreciationPct)}%`).join(", ") + "."
+
+  const netArea = caseData.netPlotAreaSqmt?.toString() ?? caseData.area_sqmt?.toString() ?? ""
+
+  // Deeds: registration_no / registration_date hold one entry per deed, joined with " & ".
+  const splitMulti = (v: string) => v.split(/\s*&\s*/).map((x) => x.trim()).filter(Boolean)
+  const regNos = splitMulti(getField("registration_no")).map((r) => r.replace(/\s*\(.*\)\s*$/, ""))
+  const regDates = splitMulti(getField("registration_date")).map((d) => d.replace(/\//g, "."))
+  const deedRefs = regNos.map((no, i) => `sale deed no. ${no}${regDates[i] ? ` dated ${regDates[i]}` : ""}`)
+  const saleDeedDocs = documents.filter((d) => d.document_type === "sale_deed").length
+  const titleDeedCount = deedRefs.length || saleDeedDocs || 1
+  const subRegistrar = getField("sub_registrar_office")
+  const titleDeedText = deedRefs.length
+    ? `The relevant document${deedRefs.length > 1 ? "s" : ""} for the subject property in the opinion of this valuer ${deedRefs.length > 1 ? "are" : "is"} ${deedRefs.join(" and ")}, registered in the office of ${subRegistrar || "the Sub-Registrar"}.`
+    : "Registration details of the title deed are to be verified from the original document."
+
+  // Approved map: from a map-certificate extraction if there is one; otherwise say so (never a placeholder number).
+  const mapRef = [getField("permit_no"), getField("permit_date") && `dated ${getField("permit_date")}`].filter(Boolean).join(" ")
+  const approvedMapRef = mapRef ? `Approved map no. ${mapRef}` : "Not available in the documents provided"
+
+  const realisablePct = resolveRealisablePct(valInputs, caseData.firm.settings) * 100
+  const distressPct = resolveDistressPct(valInputs, caseData.firm.settings) * 100
+  const pctText = (n: number) => String(Math.round(n * 100) / 100)
+
+  const deedBoundary = (name: string) => getField(name) || "Not mentioned"
+
 
   const templateData = {
     date_valuation: formatDate(caseData.date_valuation ?? new Date()),
-    date_inspection: formatDate(caseData.date_inspection),
+    date_inspection: formatDate(caseData.date_inspection ?? siteVisit?.visited_at ?? null),
     date_appointment: formatDate(caseData.date_received),
 
     purpose_of_valuation:
@@ -104,11 +168,27 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
     ownership_type: ownerNames.length > 1 ? "Joint ownership" : "Individual ownership",
 
     // Registration serial is the deed's sl.no.; fall back to the stamp number for fields extracted before registration_no existed.
-    sale_deed_ref: `Sale deed sl.no. ${getField("registration_no") || getField("e_stamp_cert_no")} dated ${getField("registration_date")}`,
+    sale_deed_ref: deedRefs.length
+      ? deedRefs.map((r) => r.charAt(0).toUpperCase() + r.slice(1)).join(" & ")
+      : `Sale deed sl.no. ${getField("e_stamp_cert_no")} dated ${getField("registration_date")}`,
 
     property_description: siteVisit?.building_type
-      ? `${siteVisit.building_type}. Freehold.`
-      : "Residential property. Freehold.",
+      ? `${nature} property, ${siteVisit.building_type}. Freehold.`
+      : `${nature} property. Freehold.`,
+
+    // Template has one row per area type; only the matching row is answered.
+    area_residential: nature === "Residential" ? "Residential Area" : "N.A.",
+    area_commercial: nature === "Commercial" ? "Commercial Area" : "N.A.",
+    area_industrial: nature === "Industrial" ? "Industrial Area" : "N.A.",
+    type_of_use: nature,
+    building_type_of_use: `${nature} building.`,
+    approved_map_ref: approvedMapRef,
+    depreciation_text: depreciationText,
+    title_deed_count: String(titleDeedCount),
+    title_deed_text: titleDeedText,
+    realisable_pct: pctText(realisablePct),
+    distress_pct: pctText(distressPct),
+    distress_discount_pct: pctText(100 - distressPct),
 
     scope_of_valuation: "Good location",
 
@@ -123,23 +203,25 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
     city: caseData.district ?? "Moradabad",
     district: caseData.district ?? "",
 
-    area_sqmt: caseData.area_sqmt?.toString() ?? "",
+    area_sqmt: netArea,
     area_classification: "Middle class",
     jurisdiction: "Corporation Limit",
 
-    boundary_north_deed: getField("boundary_north") || siteVisit?.boundary_north || "",
-    boundary_south_deed: getField("boundary_south") || siteVisit?.boundary_south || "",
-    boundary_east_deed: getField("boundary_east") || siteVisit?.boundary_east || "",
-    boundary_west_deed: getField("boundary_west") || siteVisit?.boundary_west || "",
+    // Deed columns show only what the deed says; site values never fill them in.
+    boundary_north_deed: deedBoundary("boundary_north"),
+    boundary_south_deed: deedBoundary("boundary_south"),
+    boundary_east_deed: deedBoundary("boundary_east"),
+    boundary_west_deed: deedBoundary("boundary_west"),
     boundary_north_site: siteVisit?.boundary_north ?? "",
     boundary_south_site: siteVisit?.boundary_south ?? "",
     boundary_east_site: siteVisit?.boundary_east ?? "",
     boundary_west_site: siteVisit?.boundary_west ?? "",
 
-    dim_north_deed: siteVisit?.dim_north_m?.toString() ?? "",
-    dim_south_deed: siteVisit?.dim_south_m?.toString() ?? "",
-    dim_east_deed: siteVisit?.dim_east_m?.toString() ?? "",
-    dim_west_deed: siteVisit?.dim_west_m?.toString() ?? "",
+    // Deed dimensions are not extracted yet, so the deed column must not copy the site measurements.
+    dim_north_deed: "Not mentioned",
+    dim_south_deed: "Not mentioned",
+    dim_east_deed: "Not mentioned",
+    dim_west_deed: "Not mentioned",
     dim_north_site: siteVisit?.dim_north_m?.toString() ?? "",
     dim_south_site: siteVisit?.dim_south_m?.toString() ?? "",
     dim_east_site: siteVisit?.dim_east_m?.toString() ?? "",
@@ -164,33 +246,37 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
     power_available: siteVisit?.power_available ? "Yes" : "No",
     occupancy_status: siteVisit?.occupancy_status ?? "",
 
-    land_circle_rate: formatIndianCurrency(Number(valInputs?.land_circle_rate ?? 0)),
-    land_circle_rate_plus10: formatIndianCurrency(Number(valInputs?.land_circle_rate ?? 0) * 1.1),
-    adopted_land_rate: formatIndianCurrency(Number(valInputs?.adopted_land_rate ?? 0)),
+    land_circle_rate: money(Number(valInputs?.land_circle_rate ?? 0)),
+    // Tag name kept for the template; value is the engine's applied rate (uplift only if a rule fired).
+    land_circle_rate_plus10: money(effectiveCircleRate),
+    land_circle_rate_working: landCircleRateWorking,
+    adopted_land_rate: money(Number(valInputs?.adopted_land_rate ?? 0)),
 
-    glr_land_value: formatIndianCurrency(Number(valResults?.circle_land_value ?? 0)),
-    glr_building_value: formatIndianCurrency(Number(valResults?.circle_building_value ?? 0)),
-    glr_total: formatIndianCurrency(Number(valResults?.guideline_value ?? 0)),
-    guideline_value: formatIndianCurrency(Number(valResults?.guideline_value ?? 0)),
+    glr_land_value: money(Number(valResults?.circle_land_value ?? 0)),
+    glr_building_value: money(Number(valResults?.circle_building_value ?? 0)),
+    glr_total: money(Number(valResults?.guideline_value ?? 0)),
+    guideline_value: money(Number(valResults?.guideline_value ?? 0)),
 
-    pmr_land_value: formatIndianCurrency(Number(valResults?.market_land_value ?? 0)),
-    pmr_building_value: formatIndianCurrency(
-      Number(valResults?.market_gf_value ?? 0) + Number(valResults?.market_ff_value ?? 0)
+    pmr_land_value: money(Number(valResults?.market_land_value ?? 0)),
+    // All floors from the engine (G.F.+F.F. columns alone would drop a terrace/basement).
+    pmr_building_value: money(
+      snapshot?.result?.market?.buildingValue != null
+        ? Number(snapshot.result.market.buildingValue)
+        : Number(valResults?.market_gf_value ?? 0) + Number(valResults?.market_ff_value ?? 0)
     ),
-    pmr_total: formatIndianCurrency(Number(valResults?.total_market_value ?? 0)),
+    pmr_total: money(Number(valResults?.total_market_value ?? 0)),
 
-    amenities_total: "Rs. 00.00",
-    services_total: formatIndianCurrency(Number(valResults?.market_services_value ?? 0)),
+    amenities_total: "0.00",
+    services_total: money(Number(valResults?.market_services_value ?? 0)),
 
-    fair_market_value: formatIndianCurrency(Number(valResults?.fair_market_value ?? 0)),
-    realisable_value: formatIndianCurrency(Number(valResults?.realisable_value ?? 0)),
-    distress_value: formatIndianCurrency(Number(valResults?.distress_value ?? 0)),
+    fair_market_value: money(Number(valResults?.fair_market_value ?? 0)),
+    realisable_value: money(Number(valResults?.realisable_value ?? 0)),
+    distress_value: money(Number(valResults?.distress_value ?? 0)),
 
     fmv_in_words: numberToIndianWords(Number(valResults?.fair_market_value ?? 0)),
     realisable_in_words: numberToIndianWords(Number(valResults?.realisable_value ?? 0)),
     distress_in_words: numberToIndianWords(Number(valResults?.distress_value ?? 0)),
 
-    page_count: "15",
   }
 
   const photos = siteVisit?.photos ?? []

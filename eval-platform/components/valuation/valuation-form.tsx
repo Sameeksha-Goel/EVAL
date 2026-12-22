@@ -15,8 +15,6 @@ interface FormState {
   market_rate_basis: string
   construction_circle_rate: string
   construction_class: string
-  gf_construction_rate: string
-  ff_construction_rate: string
   boundary_wall_value: string
   depreciation_override: string
 }
@@ -63,12 +61,48 @@ interface InitialInputs {
   miscellaneous: unknown
 }
 
+export interface FloorRow {
+  floorLabel: string
+  plinthAreaSqmt: number | null
+  replacementRate: number | null
+  depreciationPct: number | null
+  ageYears: number | null
+}
+
+interface FloorFormRow {
+  id: number
+  floorLabel: string
+  plinthAreaSqmt: string
+  replacementRate: string
+  depreciationPct: string
+  ageYears: string
+}
+
+export interface DetailResults {
+  effective_land_circle_rate: number
+  construction_area: number
+  floors: {
+    floorLabel: string
+    plinthAreaSqmt: number
+    replacementRate: number
+    replacement: number
+    depreciationPct: number
+    netValue: number
+    suggestedDepreciationPct: number | null
+  }[]
+}
+
 interface Props {
   caseId: string
   caseNumber: string
   siteContext: SiteContext
   initialInputs: InitialInputs | null
   initialResults: ResultsDisplay | null
+  initialDetail: DetailResults | null
+  initialNetPlotArea: number | null
+  initialFloors: FloorRow[]
+  floorsArePrefilled: boolean
+  percentages: { realisable: number; distress: number }
 }
 
 function toStr(v: number | null | undefined): string {
@@ -133,16 +167,16 @@ function DynamicList({
   title,
   items,
   setItems,
-  counter,
+  counterRef,
 }: {
   title: string
   items: LineItem[]
   setItems: (items: LineItem[]) => void
-  counter: React.MutableRefObject<number>
+  counterRef: React.MutableRefObject<number>
 }) {
   function add() {
-    counter.current += 1
-    setItems([...items, { id: counter.current, description: "", value: "" }])
+    counterRef.current += 1
+    setItems([...items, { id: counterRef.current, description: "", value: "" }])
   }
   function remove(id: number) {
     setItems(items.filter((i) => i.id !== id))
@@ -195,6 +229,92 @@ function DynamicList({
   )
 }
 
+const FLOOR_LABELS = ["Basement", "G.F.", "F.F.", "S.F.", "T.F.", "Terrace / Mumty"]
+
+function FloorsEditor({
+  rows,
+  setRows,
+  counterRef,
+  prefilled,
+}: {
+  rows: FloorFormRow[]
+  setRows: (rows: FloorFormRow[]) => void
+  counterRef: React.MutableRefObject<number>
+  prefilled: boolean
+}) {
+  const cell =
+    "w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent"
+  function update(id: number, field: keyof Omit<FloorFormRow, "id">, val: string) {
+    setRows(rows.map((r) => (r.id === id ? { ...r, [field]: val } : r)))
+  }
+  function add() {
+    counterRef.current += 1
+    const used = new Set(rows.map((r) => r.floorLabel))
+    const next = FLOOR_LABELS.find((l) => !used.has(l)) ?? ""
+    const last = rows[rows.length - 1]
+    setRows([
+      ...rows,
+      {
+        id: counterRef.current,
+        floorLabel: next,
+        plinthAreaSqmt: "",
+        replacementRate: last?.replacementRate ?? "",
+        depreciationPct: last?.depreciationPct ?? "0",
+        ageYears: last?.ageYears ?? "",
+      },
+    ])
+  }
+
+  return (
+    <div className="rounded-lg border bg-white p-5 shadow-sm">
+      <h2 className="text-sm font-semibold text-gray-900 mb-1">Building Floors</h2>
+      <p className="text-xs text-gray-500 mb-3">
+        One row per floor. Plinth area × replacement rate, less depreciation. Depreciation is the valuer&apos;s figure (0 = Nil).
+      </p>
+      {prefilled && (
+        <p className="text-xs rounded-md bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 mb-3">
+          Pre-filled from the site visit (G.F./F.F. plinth) and the earlier G.F./F.F. rates. Review, add any missing floor (e.g. terrace), then Calculate to save.
+        </p>
+      )}
+      <datalist id="floor-labels">
+        {FLOOR_LABELS.map((l) => (
+          <option key={l} value={l} />
+        ))}
+      </datalist>
+      <div className="grid grid-cols-[1.2fr_1fr_1fr_0.8fr_0.7fr_auto] gap-2 text-xs font-medium text-gray-600 mb-1">
+        <span>Floor</span>
+        <span>Plinth (Sq.Mt.)</span>
+        <span>Rate (₹/Sq.Mt.)</span>
+        <span>Depr. %</span>
+        <span>Age (yrs)</span>
+        <span />
+      </div>
+      <div className="space-y-2">
+        {rows.map((r) => (
+          <div key={r.id} className="grid grid-cols-[1.2fr_1fr_1fr_0.8fr_0.7fr_auto] gap-2 items-center">
+            <input list="floor-labels" value={r.floorLabel} onChange={(e) => update(r.id, "floorLabel", e.target.value)} className={cell} />
+            <input type="number" value={r.plinthAreaSqmt} onChange={(e) => update(r.id, "plinthAreaSqmt", e.target.value)} className={cell} />
+            <input type="number" value={r.replacementRate} onChange={(e) => update(r.id, "replacementRate", e.target.value)} className={cell} />
+            <input type="number" value={r.depreciationPct} onChange={(e) => update(r.id, "depreciationPct", e.target.value)} className={cell} />
+            <input type="number" value={r.ageYears} onChange={(e) => update(r.id, "ageYears", e.target.value)} className={cell} />
+            <button type="button" onClick={() => setRows(rows.filter((x) => x.id !== r.id))} className="text-xs text-red-500 hover:text-red-700 px-1 py-1">
+              ✕
+            </button>
+          </div>
+        ))}
+        {rows.length === 0 && <p className="text-xs text-gray-400">No floors — land only (vacant plot).</p>}
+      </div>
+      <button
+        type="button"
+        onClick={add}
+        className="mt-3 text-xs font-medium text-gray-700 border border-gray-300 rounded-md px-3 py-1.5 hover:bg-gray-50 transition-colors"
+      >
+        + Add Floor
+      </button>
+    </div>
+  )
+}
+
 function ResultRow({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
   return (
     <div className={`flex justify-between py-2 border-b border-gray-100 text-sm ${bold ? "font-semibold" : ""}`}>
@@ -210,8 +330,26 @@ export function ValuationForm({
   siteContext,
   initialInputs,
   initialResults,
+  initialDetail,
+  initialNetPlotArea,
+  initialFloors,
+  floorsArePrefilled,
+  percentages,
 }: Props) {
   const counter = useRef(100)
+  const [netPlotArea, setNetPlotArea] = useState<string>(toStr(initialNetPlotArea))
+  const [floorRows, setFloorRows] = useState<FloorFormRow[]>(() =>
+    initialFloors.map((f, i) => ({
+      id: i,
+      floorLabel: f.floorLabel,
+      plinthAreaSqmt: toStr(f.plinthAreaSqmt),
+      replacementRate: toStr(f.replacementRate),
+      depreciationPct: toStr(f.depreciationPct),
+      ageYears: toStr(f.ageYears),
+    }))
+  )
+  const [floorsPrefilled, setFloorsPrefilled] = useState(floorsArePrefilled)
+  const [detail, setDetail] = useState<DetailResults | null>(initialDetail)
 
   const [form, setForm] = useState<FormState>({
     land_circle_rate: toStr(initialInputs?.land_circle_rate),
@@ -220,8 +358,6 @@ export function ValuationForm({
     market_rate_basis: initialInputs?.market_rate_basis ?? "",
     construction_circle_rate: toStr(initialInputs?.construction_circle_rate),
     construction_class: initialInputs?.construction_class ?? "",
-    gf_construction_rate: toStr(initialInputs?.gf_construction_rate),
-    ff_construction_rate: toStr(initialInputs?.ff_construction_rate),
     boundary_wall_value: toStr(initialInputs?.boundary_wall_value),
     depreciation_override: toStr(initialInputs?.depreciation_override),
   })
@@ -263,8 +399,17 @@ export function ValuationForm({
         market_rate_basis: form.market_rate_basis || null,
         construction_circle_rate: parseNum(form.construction_circle_rate),
         construction_class: form.construction_class || null,
-        gf_construction_rate: parseNum(form.gf_construction_rate),
-        ff_construction_rate: parseNum(form.ff_construction_rate),
+        // Legacy columns, still read by the HTML report; derived from the floor rows.
+        gf_construction_rate: parseNum(floorRows.find((f) => f.floorLabel === "G.F.")?.replacementRate ?? ""),
+        ff_construction_rate: parseNum(floorRows.find((f) => f.floorLabel === "F.F.")?.replacementRate ?? ""),
+        net_plot_area_sqmt: parseNum(netPlotArea),
+        floors: floorRows.map((f) => ({
+          floorLabel: f.floorLabel,
+          plinthAreaSqmt: parseNum(f.plinthAreaSqmt),
+          replacementRate: parseNum(f.replacementRate),
+          depreciationPct: parseNum(f.depreciationPct) ?? 0,
+          ageYears: parseNum(f.ageYears),
+        })),
         boundary_wall_value: parseNum(form.boundary_wall_value),
         depreciation_override: parseNum(form.depreciation_override),
         comparable_found: comparableFound,
@@ -294,8 +439,10 @@ export function ValuationForm({
         return
       }
 
-      const data = await res.json() as { results: ResultsDisplay }
+      const data = await res.json() as { results: ResultsDisplay; detail: DetailResults }
       setResults(data.results)
+      setDetail(data.detail)
+      setFloorsPrefilled(false)
     } catch {
       setError("An unexpected error occurred.")
     } finally {
@@ -338,6 +485,10 @@ export function ValuationForm({
       <div className="rounded-lg border bg-white p-5 shadow-sm">
         <h2 className="text-sm font-semibold text-gray-900 mb-4">Land Valuation</h2>
         <div className="space-y-4">
+          {numInput("Net plot area (Sq. Mt.)", netPlotArea, setNetPlotArea, "after any road-widening deduction — used for land value")}
+          {netPlotArea === "" && (
+            <p className="text-xs text-red-600 -mt-2">Required: without it the land value is zero.</p>
+          )}
           {numInput("Land circle rate per Sq. Mt.", form.land_circle_rate, (v) => set("land_circle_rate", v), "₹/Sq.Mt.")}
           {textInput("Circle rate reference", form.circle_rate_ref, (v) => set("circle_rate_ref", v))}
           {numInput("Adopted market land rate per Sq. Mt.", form.adopted_land_rate, (v) => set("adopted_land_rate", v), "₹/Sq.Mt.")}
@@ -359,10 +510,8 @@ export function ValuationForm({
         <div className="space-y-4">
           {numInput("Construction circle rate per Sq. Mt.", form.construction_circle_rate, (v) => set("construction_circle_rate", v), "₹/Sq.Mt.")}
           {textInput("Construction class", form.construction_class, (v) => set("construction_class", v))}
-          {numInput("Ground floor construction rate per Sq. Mt.", form.gf_construction_rate, (v) => set("gf_construction_rate", v), "₹/Sq.Mt.")}
-          {numInput("First floor construction rate per Sq. Mt.", form.ff_construction_rate, (v) => set("ff_construction_rate", v), "₹/Sq.Mt.")}
           {numInput("Boundary wall value", form.boundary_wall_value, (v) => set("boundary_wall_value", v), "₹")}
-          {numInput("Depreciation override (%)", form.depreciation_override, (v) => set("depreciation_override", v), "blank = none applied")}
+          {numInput("Depreciation override (%)", form.depreciation_override, (v) => set("depreciation_override", v), "applies to every floor; blank = use each floor's %")}
           <label className="flex items-center gap-2 text-xs font-medium text-gray-600 mt-1">
             <input type="checkbox" checked={comparableFound} onChange={(e) => setComparableFound(e.target.checked)} className="h-4 w-4" />
             Comparable sale found (drives report marketability section)
@@ -370,10 +519,12 @@ export function ValuationForm({
         </div>
       </div>
 
+      <FloorsEditor rows={floorRows} setRows={setFloorRows} counterRef={counter} prefilled={floorsPrefilled} />
+
       {/* Cards 3–5 — Dynamic lists */}
-      <DynamicList title="Extra Items" items={extraItems} setItems={setExtraItems} counter={counter} />
-      <DynamicList title="Amenities" items={amenities} setItems={setAmenities} counter={counter} />
-      <DynamicList title="Miscellaneous" items={miscellaneous} setItems={setMiscellaneous} counter={counter} />
+      <DynamicList title="Extra Items" items={extraItems} setItems={setExtraItems} counterRef={counter} />
+      <DynamicList title="Amenities" items={amenities} setItems={setAmenities} counterRef={counter} />
+      <DynamicList title="Miscellaneous" items={miscellaneous} setItems={setMiscellaneous} counterRef={counter} />
 
       {/* Card 6 — Results */}
       <div className="rounded-lg border bg-white p-5 shadow-sm">
@@ -383,6 +534,9 @@ export function ValuationForm({
           <div className="space-y-4">
             <div>
               <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Circle Rate Method</p>
+              {detail && (
+                <ResultRow label="Applied land circle rate" value={`${fmtINR(detail.effective_land_circle_rate)} / Sq.Mt.`} />
+              )}
               <ResultRow label="Land Value (Circle Rate)" value={fmtINR(results.circle_land_value)} />
               <ResultRow label="Building Value (Circle Rate)" value={fmtINR(results.circle_building_value)} />
               <ResultRow label="Boundary / Extra (Circle)" value={fmtINR(results.circle_boundary_value)} />
@@ -392,9 +546,23 @@ export function ValuationForm({
             <div>
               <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2 mt-4">Market Rate Method</p>
               <ResultRow label="Land Value (Market Rate)" value={fmtINR(results.market_land_value)} />
-              <ResultRow label="GF Building (after depreciation)" value={fmtINR(results.gf_net)} />
-              {(results.ff_net ?? 0) > 0 && (
-                <ResultRow label="FF Building (after depreciation)" value={fmtINR(results.ff_net)} />
+              {detail ? (
+                detail.floors.map((f) => (
+                  <ResultRow
+                    key={f.floorLabel}
+                    label={`${f.floorLabel}: ${f.plinthAreaSqmt} × ${fmtINR(f.replacementRate)} − ${f.depreciationPct}%${
+                      f.suggestedDepreciationPct != null ? ` (age-based suggestion ${f.suggestedDepreciationPct.toFixed(1)}%)` : ""
+                    }`}
+                    value={fmtINR(f.netValue)}
+                  />
+                ))
+              ) : (
+                <>
+                  <ResultRow label="GF Building (after depreciation)" value={fmtINR(results.gf_net)} />
+                  {(results.ff_net ?? 0) > 0 && (
+                    <ResultRow label="FF Building (after depreciation)" value={fmtINR(results.ff_net)} />
+                  )}
+                </>
               )}
               {results.extra_items_total != null && (
                 <ResultRow label="Extra Items" value={fmtINR(results.extra_items_total)} />
@@ -414,11 +582,11 @@ export function ValuationForm({
                 <p className="text-base font-bold">{fmtINR(results.fair_market_value)}</p>
               </div>
               <div className="rounded-lg bg-gray-700 text-white p-4 text-center">
-                <p className="text-xs opacity-70 mb-1">Realisable (90%)</p>
+                <p className="text-xs opacity-70 mb-1">Realisable ({percentages.realisable}%)</p>
                 <p className="text-base font-bold">{fmtINR(results.realisable_value)}</p>
               </div>
               <div className="rounded-lg bg-gray-500 text-white p-4 text-center">
-                <p className="text-xs opacity-70 mb-1">Distress (75%)</p>
+                <p className="text-xs opacity-70 mb-1">Distress ({percentages.distress}%)</p>
                 <p className="text-base font-bold">{fmtINR(results.distress_value)}</p>
               </div>
             </div>
