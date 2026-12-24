@@ -87,6 +87,9 @@ interface SiteVisitData {
   wc_count: number | null
   washbasin_count: number | null
   water_pump: boolean | null
+  faces_main_road: boolean | null
+  faces_colony_road: boolean | null
+  park_adjacent: boolean | null
   field_notes: string | null
 }
 
@@ -467,6 +470,9 @@ export function SiteVisitForm({ visit, caseId, propertyNature }: Props) {
           {row("Road Type", textInput("road_type", "Paved / Unpaved / Kutcha"))}
           {row("Road Width Over 20ft", yesNo("road_width_over20ft"))}
           {row("Is Landlocked", yesNo("is_landlocked"))}
+          {row("Faces Main Road", yesNo("faces_main_road"))}
+          {row("Faces Colony Road", yesNo("faces_colony_road"))}
+          {row("Park Adjacent", yesNo("park_adjacent"))}
           {row("Water Available", yesNo("water_available"))}
           {row("Sewerage Available", yesNo("sewerage_available"))}
           {row("Power Available", yesNo("power_available"))}

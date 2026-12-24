@@ -62,7 +62,7 @@ function parseVisitBody(body: Record<string, unknown>) {
   const boolFields = [
     "flooding_risk", "road_available", "road_width_over20ft", "is_landlocked",
     "water_available", "sewerage_available", "power_available", "is_corner_plot",
-    "dimensions_match", "water_pump",
+    "dimensions_match", "water_pump", "faces_main_road", "faces_colony_road", "park_adjacent",
   ]
   const dateFields = ["scheduled_date", "visited_at"]
 

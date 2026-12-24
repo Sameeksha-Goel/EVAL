@@ -107,6 +107,9 @@ export default async function SiteVisitPage({
     wc_count: visit.wc_count,
     washbasin_count: visit.washbasin_count,
     water_pump: visit.water_pump,
+    faces_main_road: visit.faces_main_road,
+    faces_colony_road: visit.faces_colony_road,
+    park_adjacent: visit.park_adjacent,
     field_notes: visit.field_notes,
   }
 

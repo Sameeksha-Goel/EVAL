@@ -40,12 +40,19 @@ export async function runValuation(caseId: string): Promise<CalcResult> {
     where: { id: caseId },
     include: { firm: { include: { settings: true } } },
   })
-  const [vi, floors] = await Promise.all([
+  const [vi, floors, siteVisit] = await Promise.all([
     prisma.valuationInput.findFirst({ where: { case_id: caseId }, orderBy: { created_at: "desc" } }),
     prisma.buildingFloor.findMany({ where: { caseId }, orderBy: { sortOrder: "asc" } }),
+    prisma.siteVisit.findFirst({
+      where: { case_id: caseId },
+      orderBy: { created_at: "desc" },
+      select: { faces_main_road: true, faces_colony_road: true, park_adjacent: true },
+    }),
   ])
 
   const input = toCalcInput({
+    bankName: c.bank_name,
+    siteVisit,
     netPlotAreaSqmt: c.netPlotAreaSqmt,
     areaSqmtFallback: c.area_sqmt,
     propertyNature: c.property_nature,

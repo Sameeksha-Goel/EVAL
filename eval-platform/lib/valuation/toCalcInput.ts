@@ -3,6 +3,7 @@
  * is unit-testable in isolation (see tests/valuation-adapter.test.ts).
  */
 import type { CalcInput, LineItem, RoundingRule } from "@/lib/valuation/engine"
+import { computeCircleRate } from "@/lib/valuation/circleRate"
 
 type Num = number | string | { toString(): string } | null | undefined
 
@@ -29,7 +30,30 @@ function adjustments(json: unknown): { reason: string; pct: number }[] {
   })
 }
 
+/** Bank-specific distress %: SBI 75, PNB 80. null = no bank rule, fall through to firm default. */
+export function bankDistressPct(bankName: string | null | undefined): number | null {
+  const b = (bankName ?? "").toLowerCase()
+  if (b.includes("pnb") || b.includes("punjab national")) return 80
+  if (b.includes("sbi") || b.includes("state bank")) return 75
+  return null
+}
+
+/** Site-visit flags -> circle-rate uplifts (+10% both roads, +10% park), via circleRate.ts rules. */
+export function siteVisitAdjustments(sv: AdapterRows["siteVisit"]): { reason: string; pct: number }[] {
+  if (!sv) return []
+  return computeCircleRate({
+    baseLandCircleRate: 0,
+    constructionBaseRate: 0,
+    roadBasis: sv.faces_main_road && sv.faces_colony_road ? "both" : "main",
+    parkAdjacent: sv.park_adjacent === true,
+  }).adjustments.map((a) => ({ reason: a.reason, pct: Number(a.pct) }))
+}
+
 export interface AdapterRows {
+  /** Case.bank_name; drives the bank distress default. */
+  bankName?: string | null
+  /** Latest site visit's circle-rate flags. */
+  siteVisit?: { faces_main_road: boolean | null; faces_colony_road: boolean | null; park_adjacent: boolean | null } | null
   netPlotAreaSqmt: Num
   areaSqmtFallback: Num
   propertyNature: string | null
@@ -78,10 +102,15 @@ export function toCalcInput(r: AdapterRows): CalcInput {
       : (s?.defaultRccRateOther ?? 17000)
   return {
     netPlotAreaSqmt: r.netPlotAreaSqmt ?? r.areaSqmtFallback ?? 0,
-    // circleRate.ts already applied road/park/lift into applied_land_circle_rate;
-    // when present it is final, so no further engine adjustment.
+    // applied_land_circle_rate, when present, is final (uplift already in it).
+    // Otherwise: manual adjustments if any were saved, else the site-visit flags.
     baseLandCircleRate: vi?.applied_land_circle_rate ?? vi?.baseLandCircleRate ?? vi?.land_circle_rate ?? 0,
-    circleRateAdjustments: vi?.applied_land_circle_rate != null ? [] : adjustments(vi?.circleRateAdjustments),
+    circleRateAdjustments:
+      vi?.applied_land_circle_rate != null
+        ? []
+        : adjustments(vi?.circleRateAdjustments).length
+          ? adjustments(vi?.circleRateAdjustments)
+          : siteVisitAdjustments(r.siteVisit),
     constructionCircleRate: vi?.construction_circle_rate ?? 0,
     boundaryWallValue: vi?.boundary_wall_value ?? 0,
     adoptedLandRate: vi?.adopted_land_rate ?? 0,
@@ -100,7 +129,8 @@ export function toCalcInput(r: AdapterRows): CalcInput {
     services: items(vi?.services),
     firmSettings: {
       realisablePct: vi?.realisable_pct ?? s?.realisablePct ?? 85,
-      distressPct: vi?.distress_pct ?? s?.distressPct ?? 75,
+      // Per-case override -> bank rule (SBI 75 / PNB 80) -> firm default.
+      distressPct: vi?.distress_pct ?? bankDistressPct(r.bankName) ?? s?.distressPct ?? 75,
       buildingTotalLifeYears: s?.buildingTotalLifeYears ?? 75,
       guidelineRounding: (s?.guidelineRounding as RoundingRule) ?? "nearest_thousand",
       fmvRounding: (s?.fmvRounding as RoundingRule) ?? "nearest_lakh",

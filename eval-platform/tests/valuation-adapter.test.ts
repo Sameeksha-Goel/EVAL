@@ -104,3 +104,29 @@ test("step 5: no override + zero entry => zero depreciation (never auto)", () =>
   assert.equal(f.depreciation.toString(), "0")          // not auto-depreciated despite age 50
   assert.ok(f.suggestedDepreciationPct !== null)          // suggestion still shown (display only)
 })
+
+test("distress: bank rule — PNB 80%, SBI 75%, per-case override still wins", () => {
+  const noPct: AdapterRows = { ...ROWS, vi: { ...ROWS.vi!, distress_pct: null }, settings: { ...ROWS.settings!, distressPct: null } }
+  assert.equal(toCalcInput({ ...noPct, bankName: "Punjab National Bank, Civil Lines" }).firmSettings.distressPct, 80)
+  assert.equal(toCalcInput({ ...noPct, bankName: "PNB" }).firmSettings.distressPct, 80)
+  assert.equal(toCalcInput({ ...noPct, bankName: "State Bank of India" }).firmSettings.distressPct, 75)
+  assert.equal(toCalcInput({ ...noPct, bankName: "SBI" }).firmSettings.distressPct, 75)
+  assert.equal(toCalcInput({ ...noPct, bankName: "Some Other Bank" }).firmSettings.distressPct, 75)
+  const override: AdapterRows = { ...noPct, bankName: "PNB", vi: { ...noPct.vi!, distress_pct: 70 } }
+  assert.equal(toCalcInput(override).firmSettings.distressPct, 70)
+  // realisable stays 85% regardless of bank
+  assert.equal(String(toCalcInput({ ...noPct, bankName: "PNB" }).firmSettings.realisablePct), "85")
+})
+
+test("circle-rate uplift from site-visit flags: both roads + park = +20%, only colony = 0", () => {
+  const base: AdapterRows = { ...ROWS, vi: { ...ROWS.vi!, applied_land_circle_rate: null, circleRateAdjustments: null, baseLandCircleRate: 22500 } }
+  const all = { faces_main_road: true, faces_colony_road: true, park_adjacent: true }
+  const r1 = valuate(toCalcInput({ ...base, siteVisit: all }))
+  assert.equal(r1.circle.effectiveLandRate.toString(), "27000") // 22500 x 1.20
+  const r2 = valuate(toCalcInput({ ...base, siteVisit: { faces_main_road: false, faces_colony_road: true, park_adjacent: false } }))
+  assert.equal(r2.circle.effectiveLandRate.toString(), "22500")
+  const r3 = valuate(toCalcInput({ ...base, siteVisit: { faces_main_road: true, faces_colony_road: true, park_adjacent: false } }))
+  assert.equal(r3.circle.effectiveLandRate.toString(), "24750") // roads only +10%
+  const r4 = valuate(toCalcInput({ ...base, siteVisit: null })) // Parkland: flags unset
+  assert.equal(r4.circle.effectiveLandRate.toString(), "22500")
+})
