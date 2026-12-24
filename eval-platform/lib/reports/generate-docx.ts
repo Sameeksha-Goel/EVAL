@@ -5,6 +5,10 @@ import path from "path"
 import { prisma } from "@/lib/db/prisma"
 import { downloadFileBuffer } from "@/lib/storage/s3"
 import { FIRM_ACRE_SQMT } from "@/lib/valuation/acre"
+import {
+  appendEnclosures, categoryLabel, circleRateBookPages, enclosuresList, googleStaticMap, prepareImage,
+  type EnclosureSection, type PreparedImage,
+} from "@/lib/reports/enclosures"
 import { numberToIndianWords, formatDate } from "@/lib/reports/generate-html"
 
 // Firm's own report format (Sections I–XIV + Declaration + Format F), built from a real signed report.
@@ -152,6 +156,52 @@ export function setHeaderLogo(zip: PizZip, png: Buffer): void {
   )
 }
 
+/** Enclosure pages in the firm's standard order, from uploads (+ Phase 2 stubs). */
+async function loadEnclosures(
+  caseId: string,
+  gps: { lat?: number | null; lng?: number | null },
+  locality: string | null | undefined,
+): Promise<EnclosureSection[]> {
+  const [docs, photos] = await Promise.all([
+    prisma.document.findMany({
+      where: { case_id: caseId, document_type: { in: ["key_plan", "google_map", "circle_rate_doc"] } },
+      orderBy: { uploaded_at: "asc" },
+    }),
+    prisma.sitePhoto.findMany({ where: { case_id: caseId }, orderBy: [{ photo_order: "asc" }, { uploaded_at: "asc" }] }),
+  ])
+  const prep = async (bufs: (Buffer | null)[], captions: (string | undefined)[] = []) =>
+    (await Promise.all(bufs.map((b, i) => (b ? prepareImage(b, captions[i]) : null)))).filter((x): x is PreparedImage => !!x)
+  // Phase 1 attaches images only: PDFs are not fetched, and prepareImage drops anything else unreadable.
+  const fetchDocs = async (type: string) =>
+    Promise.all(docs.filter((d) => d.document_type === type && !/pdf/i.test(d.mime_type ?? "")).map((d) => downloadFileBuffer(d.file_url)))
+
+  const googleUploads = await fetchDocs("google_map")
+  const circleUploads = await fetchDocs("circle_rate_doc")
+  return [
+    { title: "LOCATION PLAN", listText: "Location / key plan of the property", images: await prep(await fetchDocs("key_plan")) },
+    {
+      title: "GOOGLE MAP",
+      listText: "Screen shot (in hard copy) of global positioning system (GPS) / Google map",
+      // Uploaded screenshot wins; else Phase 2 auto-generated map (stub returns null today).
+      images: await prep(googleUploads.length ? googleUploads : [await googleStaticMap(gps.lat, gps.lng)]),
+    },
+    {
+      title: "CIRCLE RATE (GUIDELINE RATE)",
+      listText: "Circle rate (guideline rate) list of the locality",
+      images: await prep(circleUploads.length ? circleUploads : await circleRateBookPages(locality)),
+    },
+    {
+      title: "PHOTOGRAPHS OF THE PROPERTY",
+      listText: "Photographs of the property",
+      grid: true,
+      images: await prep(
+        await Promise.all(photos.map((ph) => downloadFileBuffer(ph.file_url))),
+        photos.map((ph) => (ph.category ? categoryLabel(ph.category) : (ph.caption ?? "Photograph"))),
+      ),
+    },
+  ]
+}
+
 export async function generateDocxReport(caseId: string): Promise<Buffer> {
   const c = await prisma.case.findUnique({ where: { id: caseId }, include: { firm: true } })
   if (!c) throw new Error(`Case not found: ${caseId}`)
@@ -284,7 +334,10 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
   if (!c.date_valuation) throw new Error("No valuation date: set 'Date of valuation' on the Valuation page first.")
   const dateValuation = formatDate(c.date_valuation)
 
+  const enclosures = await loadEnclosures(caseId, { lat: sv?.gps_lat, lng: sv?.gps_lng }, vi?.circle_rate_locality)
+
   const data = {
+    enclosures_list: enclosuresList(enclosures),
     // Letterhead (word/header1.xml), repeated on every page.
     firm_name: c.firm.name,
     firm_address: [c.firm.address, c.firm.city].filter(Boolean).join(", "),
@@ -398,5 +451,6 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
   if (c.firm.logo_url) setHeaderLogo(zip, await downloadFileBuffer(c.firm.logo_url))
   const doc = new Docxtemplater(zip, { paragraphLoop: true, linebreaks: true, nullGetter: () => "" })
   doc.render(data)
+  appendEnclosures(doc.getZip(), enclosures)
   return doc.getZip().generate({ type: "nodebuffer", compression: "DEFLATE" })
 }
