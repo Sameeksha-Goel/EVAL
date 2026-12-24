@@ -3,23 +3,46 @@ import assert from "node:assert/strict"
 import fs from "fs"
 import PizZip from "pizzip"
 import sharp from "sharp"
-import { appendEnclosures, enclosuresList, prepareImage, categoryLabel, type EnclosureSection } from "@/lib/reports/enclosures"
+import { appendEnclosures, enclosuresList, prepareImages, categoryLabel, type EnclosureSection } from "@/lib/reports/enclosures"
 
 const jpeg = (w: number, h: number) => sharp({ create: { width: w, height: h, channels: 3, background: "#c0272d" } }).jpeg().toBuffer()
 
-test("prepareImage: images normalised to JPEG <= 1600px; PDFs rejected", async () => {
-  const img = await prepareImage(await jpeg(4000, 3000), "Front View")
-  assert.ok(img)
-  assert.equal(img!.width, 1600)
-  assert.equal(img!.height, 1200)
-  assert.equal(await prepareImage(Buffer.from("%PDF-1.4 not an image")), null)
+/** Minimal valid PDF: `pages` blank A4 pages, with correct xref offsets. */
+function pdfBytes(pages: number): Buffer {
+  const objs = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    `<< /Type /Pages /Kids [${Array.from({ length: pages }, (_, i) => `${3 + i} 0 R`).join(" ")}] /Count ${pages} >>`,
+    ...Array.from({ length: pages }, () => "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>"),
+  ]
+  let out = "%PDF-1.4\n"
+  const offsets = objs.map((o, i) => {
+    const at = out.length
+    out += `${i + 1} 0 obj\n${o}\nendobj\n`
+    return at
+  })
+  const xref = out.length
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return Buffer.from(out, "latin1")
+}
+
+test("prepareImages: image -> JPEG <= 1600px; PDF -> one image per page; junk -> none", async () => {
+  const [img] = await prepareImages(await jpeg(4000, 3000), "Front View")
+  assert.equal(img.width, 1600)
+  assert.equal(img.height, 1200)
+  const pages = await prepareImages(pdfBytes(2), "Circle rate")
+  assert.equal(pages.length, 2)
+  assert.ok(pages[0].height > pages[0].width, "A4 portrait page")
+  assert.equal(pages[1].caption, "Circle rate")
+  assert.deepEqual(await prepareImages(Buffer.from("%PDF-1.4 broken")), [])
+  assert.deepEqual(await prepareImages(Buffer.from("not an image")), [])
   assert.equal(categoryLabel("gps_photo"), "GPS Photo")
 })
 
 test("appendEnclosures: titled pages in order, photos 9 per page with captions", async () => {
-  const one = (await prepareImage(await jpeg(800, 600)))!
+  const [one] = await prepareImages(await jpeg(800, 600))
   const photos = await Promise.all(
-    Array.from({ length: 10 }, async (_, i) => (await prepareImage(await jpeg(600, 800), categoryLabel(i ? "admin_office" : "front_view")))!),
+    Array.from({ length: 10 }, async (_, i) => (await prepareImages(await jpeg(600, 800), categoryLabel(i ? "admin_office" : "front_view")))[0]),
   )
   const sections: EnclosureSection[] = [
     { title: "LOCATION PLAN", listText: "Location / key plan of the property", images: [one] },

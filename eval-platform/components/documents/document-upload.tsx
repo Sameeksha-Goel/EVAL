@@ -25,7 +25,7 @@ const DOC_TYPES = [
   { value: "other", label: "Other" },
 ]
 
-/** Appended to the report as enclosure pages; must be images (Phase 1 does not rasterise PDFs). */
+/** Appended to the report as enclosure pages (PDF pages are rendered to images). */
 const ENCLOSURE_TYPES = ["key_plan", "google_map", "circle_rate_doc"]
 
 interface Props {
@@ -112,14 +112,14 @@ export function DocumentUpload({ caseId, onUploadComplete }: Props) {
       </div>
 
       <div className="space-y-1.5">
-        <Label className="text-xs">{ENCLOSURE_TYPES.includes(docType) ? "Image (JPG / PNG)" : "File (PDF or image)"}</Label>
+        <Label className="text-xs">File (PDF or image)</Label>
         {ENCLOSURE_TYPES.includes(docType) && (
-          <p className="text-xs text-gray-500">Attached to the report as an enclosure page. Upload one image per page.</p>
+          <p className="text-xs text-gray-500">Attached to the report as enclosure page(s): each PDF page becomes one page.</p>
         )}
         <input
           ref={fileRef}
           type="file"
-          accept={ENCLOSURE_TYPES.includes(docType) ? "image/*" : "application/pdf,image/*"}
+          accept="application/pdf,image/*,.heic,.heif"
           onChange={(e) => {
             setFile(e.target.files?.[0] ?? null)
             setError("")

@@ -6,8 +6,8 @@ import { prisma } from "@/lib/db/prisma"
 import { downloadFileBuffer } from "@/lib/storage/s3"
 import { FIRM_ACRE_SQMT } from "@/lib/valuation/acre"
 import {
-  appendEnclosures, categoryLabel, circleRateBookPages, enclosuresList, googleStaticMap, prepareImage,
-  type EnclosureSection, type PreparedImage,
+  appendEnclosures, categoryLabel, circleRateBookPages, enclosuresList, googleStaticMap, prepareImages,
+  type EnclosureSection,
 } from "@/lib/reports/enclosures"
 import { numberToIndianWords, formatDate } from "@/lib/reports/generate-html"
 
@@ -169,11 +169,11 @@ async function loadEnclosures(
     }),
     prisma.sitePhoto.findMany({ where: { case_id: caseId }, orderBy: [{ photo_order: "asc" }, { uploaded_at: "asc" }] }),
   ])
+  // Each upload may yield several images (one per PDF page); unreadable files yield none.
   const prep = async (bufs: (Buffer | null)[], captions: (string | undefined)[] = []) =>
-    (await Promise.all(bufs.map((b, i) => (b ? prepareImage(b, captions[i]) : null)))).filter((x): x is PreparedImage => !!x)
-  // Phase 1 attaches images only: PDFs are not fetched, and prepareImage drops anything else unreadable.
+    (await Promise.all(bufs.map((b, i) => (b ? prepareImages(b, captions[i]) : [])))).flat()
   const fetchDocs = async (type: string) =>
-    Promise.all(docs.filter((d) => d.document_type === type && !/pdf/i.test(d.mime_type ?? "")).map((d) => downloadFileBuffer(d.file_url)))
+    Promise.all(docs.filter((d) => d.document_type === type).map((d) => downloadFileBuffer(d.file_url)))
 
   const googleUploads = await fetchDocs("google_map")
   const circleUploads = await fetchDocs("circle_rate_doc")

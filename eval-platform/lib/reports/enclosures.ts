@@ -24,20 +24,53 @@ export interface EnclosureSection {
   grid?: boolean
 }
 
+/** ponytail: page cap so a whole circle-rate book upload can't balloon the report; raise if real uploads need more. */
+const MAX_PDF_PAGES = 20
+
+const isPdf = (b: Buffer) => b.subarray(0, 5).toString("latin1") === "%PDF-"
+/** ISO-BMFF "ftyp" with a HEIC/HEIF brand (iPhone photos). sharp's prebuilt libvips has no HEVC decoder. */
+const isHeic = (b: Buffer) =>
+  b.subarray(4, 8).toString("latin1") === "ftyp" &&
+  /heic|heix|hevc|hevx|mif1|msf1|heim|heis/.test(b.subarray(8, 64).toString("latin1"))
+
+/** EXIF-rotate, cap at 1600 px, JPEG q80. */
+async function normalise(img: sharp.Sharp, caption?: string): Promise<PreparedImage> {
+  const { data, info } = await img
+    .rotate()
+    .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true })
+    .flatten({ background: "#ffffff" }) // transparent PNG/PDF areas print white, not black
+    .jpeg({ quality: 80 })
+    .toBuffer({ resolveWithObject: true })
+  return { data, width: info.width, height: info.height, caption }
+}
+
 /**
- * Normalise an uploaded image: honour EXIF rotation, cap at 1600 px, JPEG.
- * Returns null for anything sharp can't read (PDFs, HEIC): those are skipped.
+ * Turn one upload into enclosure images:
+ *   PDF  -> one image per page (pdf.js render, max MAX_PDF_PAGES)
+ *   HEIC -> decoded to pixels, then JPEG
+ *   other images -> normalised JPEG
+ * Returns [] for anything unreadable (skipped, never fails the report).
  */
-export async function prepareImage(buf: Buffer, caption?: string): Promise<PreparedImage | null> {
+export async function prepareImages(buf: Buffer, caption?: string): Promise<PreparedImage[]> {
   try {
-    const { data, info } = await sharp(buf)
-      .rotate()
-      .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true })
-      .jpeg({ quality: 80 })
-      .toBuffer({ resolveWithObject: true })
-    return { data, width: info.width, height: info.height, caption }
-  } catch {
-    return null
+    if (isPdf(buf)) {
+      const { pdf } = await import("pdf-to-img")
+      const out: PreparedImage[] = []
+      for await (const png of await pdf(buf, { scale: 2 })) {
+        out.push(await normalise(sharp(png), caption))
+        if (out.length >= MAX_PDF_PAGES) break
+      }
+      return out
+    }
+    if (isHeic(buf)) {
+      const { default: decode } = await import("heic-decode")
+      const { width, height, data } = await decode({ buffer: buf })
+      return [await normalise(sharp(Buffer.from(data.buffer, data.byteOffset, data.byteLength), { raw: { width, height, channels: 4 } }), caption)]
+    }
+    return [await normalise(sharp(buf), caption)]
+  } catch (err) {
+    console.error("[enclosures] could not read upload as an image", err)
+    return []
   }
 }
 
