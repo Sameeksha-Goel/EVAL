@@ -11,6 +11,8 @@ interface LineItem {
 interface FormState {
   land_circle_rate: string
   circle_rate_ref: string
+  circle_rate_locality: string
+  tin_shed_circle_rate: string
   adopted_land_rate: string
   market_rate_basis: string
   construction_circle_rate: string
@@ -44,9 +46,23 @@ interface SiteContext {
   future_life_yrs: number | null
 }
 
+/** Report map/area details (all strings as typed). Saved on the Case. */
+export interface MapDetails {
+  map_plot_area_sqmt: string
+  road_widening_sqmt: string
+  approved_map_no: string
+  approved_map_date: string
+  compounded_map_no: string
+  compounded_map_date: string
+  map_authority: string
+  date_valuation: string
+}
+
 interface InitialInputs {
   land_circle_rate: number | null
   circle_rate_ref: string | null
+  circle_rate_locality: string | null
+  tin_shed_circle_rate: number | null
   adopted_land_rate: number | null
   market_rate_basis: string | null
   construction_circle_rate: number | null
@@ -99,6 +115,7 @@ interface Props {
   initialInputs: InitialInputs | null
   initialResults: ResultsDisplay | null
   initialDetail: DetailResults | null
+  initialMap: MapDetails
   initialNetPlotArea: number | null
   initialFloors: FloorRow[]
   floorsArePrefilled: boolean
@@ -331,6 +348,7 @@ export function ValuationForm({
   initialInputs,
   initialResults,
   initialDetail,
+  initialMap,
   initialNetPlotArea,
   initialFloors,
   floorsArePrefilled,
@@ -338,6 +356,13 @@ export function ValuationForm({
 }: Props) {
   const counter = useRef(100)
   const [netPlotArea, setNetPlotArea] = useState<string>(toStr(initialNetPlotArea))
+  const [map, setMap] = useState<MapDetails>(initialMap)
+  const setMapField = (k: keyof MapDetails) => (v: string) => setMap((m) => ({ ...m, [k]: v }))
+  // With a map area, net = map area - road widening (server recomputes exactly).
+  const mapAreaNum = parseFloat(map.map_plot_area_sqmt)
+  const derivedNet = Number.isNaN(mapAreaNum)
+    ? null
+    : Math.round((mapAreaNum - (parseFloat(map.road_widening_sqmt) || 0)) * 10000) / 10000
   const [floorRows, setFloorRows] = useState<FloorFormRow[]>(() =>
     initialFloors.map((f, i) => ({
       id: i,
@@ -354,6 +379,8 @@ export function ValuationForm({
   const [form, setForm] = useState<FormState>({
     land_circle_rate: toStr(initialInputs?.land_circle_rate),
     circle_rate_ref: initialInputs?.circle_rate_ref ?? "",
+    circle_rate_locality: initialInputs?.circle_rate_locality ?? "",
+    tin_shed_circle_rate: toStr(initialInputs?.tin_shed_circle_rate),
     adopted_land_rate: toStr(initialInputs?.adopted_land_rate),
     market_rate_basis: initialInputs?.market_rate_basis ?? "",
     construction_circle_rate: toStr(initialInputs?.construction_circle_rate),
@@ -395,6 +422,9 @@ export function ValuationForm({
       const body = {
         land_circle_rate: parseNum(form.land_circle_rate),
         circle_rate_ref: form.circle_rate_ref || null,
+        circle_rate_locality: form.circle_rate_locality,
+        tin_shed_circle_rate: parseNum(form.tin_shed_circle_rate),
+        ...map,
         adopted_land_rate: parseNum(form.adopted_land_rate),
         market_rate_basis: form.market_rate_basis || null,
         construction_circle_rate: parseNum(form.construction_circle_rate),
@@ -402,7 +432,7 @@ export function ValuationForm({
         // Legacy columns, still read by the HTML report; derived from the floor rows.
         gf_construction_rate: parseNum(floorRows.find((f) => f.floorLabel === "G.F.")?.replacementRate ?? ""),
         ff_construction_rate: parseNum(floorRows.find((f) => f.floorLabel === "F.F.")?.replacementRate ?? ""),
-        net_plot_area_sqmt: parseNum(netPlotArea),
+        net_plot_area_sqmt: derivedNet ?? parseNum(netPlotArea),
         floors: floorRows.map((f) => ({
           floorLabel: f.floorLabel,
           plinthAreaSqmt: parseNum(f.plinthAreaSqmt),
@@ -481,16 +511,48 @@ export function ValuationForm({
         <p><span className="font-medium">Future Life:</span> {siteContext.future_life_yrs ?? "—"} years</p>
       </div>
 
+      {/* Card 0 — Plot area & map details (report items II.8-10, III.2-3, IV.17) */}
+      <div className="rounded-lg border bg-white p-5 shadow-sm">
+        <h2 className="text-sm font-semibold text-gray-900 mb-1">Plot Area &amp; Map Details</h2>
+        <p className="text-xs text-gray-500 mb-4">Prefilled from the map extraction where available. Check against the drawing.</p>
+        <div className="grid grid-cols-2 gap-4">
+          {numInput("Plot area as per map (Sq. Mt.)", map.map_plot_area_sqmt, setMapField("map_plot_area_sqmt"), "before road widening")}
+          {numInput("Area left for road widening (Sq. Mt.)", map.road_widening_sqmt, setMapField("road_widening_sqmt"), "blank = Nil")}
+          {textInput("Approved map no.", map.approved_map_no, setMapField("approved_map_no"))}
+          {textInput("Approved map date", map.approved_map_date, setMapField("approved_map_date"))}
+          {textInput("Compounded map no.", map.compounded_map_no, setMapField("compounded_map_no"))}
+          {textInput("Compounded map date", map.compounded_map_date, setMapField("compounded_map_date"))}
+          {textInput("Map issuing authority", map.map_authority, setMapField("map_authority"))}
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Date of valuation</label>
+            <input
+              type="date"
+              value={map.date_valuation}
+              onChange={(e) => setMapField("date_valuation")(e.target.value)}
+              className="w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent"
+            />
+          </div>
+        </div>
+      </div>
+
       {/* Card 1 — Land Valuation */}
       <div className="rounded-lg border bg-white p-5 shadow-sm">
         <h2 className="text-sm font-semibold text-gray-900 mb-4">Land Valuation</h2>
         <div className="space-y-4">
-          {numInput("Net plot area (Sq. Mt.)", netPlotArea, setNetPlotArea, "after any road-widening deduction — used for land value")}
-          {netPlotArea === "" && (
+          {derivedNet != null ? (
+            <p className="text-sm text-gray-700">
+              <span className="text-xs font-medium text-gray-600">Net plot area: </span>
+              {derivedNet} Sq. Mt. <span className="text-xs text-gray-400">(map area − road widening)</span>
+            </p>
+          ) : (
+            numInput("Net plot area (Sq. Mt.)", netPlotArea, setNetPlotArea, "or enter the map area above — used for land value")
+          )}
+          {derivedNet == null && netPlotArea === "" && (
             <p className="text-xs text-red-600 -mt-2">Required: without it the land value is zero.</p>
           )}
           {numInput("Land circle rate per Sq. Mt.", form.land_circle_rate, (v) => set("land_circle_rate", v), "₹/Sq.Mt.")}
-          {textInput("Circle rate reference", form.circle_rate_ref, (v) => set("circle_rate_ref", v))}
+          {textInput("Circle rate row label (locality / road, printed in report)", form.circle_rate_locality, (v) => set("circle_rate_locality", v))}
+          {textInput("Circle rate reference note (internal, not printed)", form.circle_rate_ref, (v) => set("circle_rate_ref", v))}
           {numInput("Adopted market land rate per Sq. Mt.", form.adopted_land_rate, (v) => set("adopted_land_rate", v), "₹/Sq.Mt.")}
           <div>
             <label className="block text-xs font-medium text-gray-600 mb-1">Market rate basis / comparable reference</label>
@@ -510,6 +572,7 @@ export function ValuationForm({
         <div className="space-y-4">
           {numInput("Construction circle rate per Sq. Mt.", form.construction_circle_rate, (v) => set("construction_circle_rate", v), "₹/Sq.Mt.")}
           {textInput("Construction class", form.construction_class, (v) => set("construction_class", v))}
+          {numInput("Tin-shed construction circle rate (optional)", form.tin_shed_circle_rate, (v) => set("tin_shed_circle_rate", v), "base ₹/Sq.Mt.; report prints it × the construction multiplier")}
           {numInput("Boundary wall value", form.boundary_wall_value, (v) => set("boundary_wall_value", v), "₹")}
           {numInput("Depreciation override (%)", form.depreciation_override, (v) => set("depreciation_override", v), "applies to every floor; blank = use each floor's %")}
           <label className="flex items-center gap-2 text-xs font-medium text-gray-600 mt-1">

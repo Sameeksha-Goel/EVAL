@@ -3,6 +3,12 @@ import { prisma } from "@/lib/db/prisma"
 import Link from "next/link"
 import { ValuationForm, type DetailResults } from "@/components/valuation/valuation-form"
 
+/** Extracted fields (map drawing / map certificate) that prefill the map details card. */
+const MAP_FIELDS = [
+  "total_plot_area_from_map", "road_widening_area", "approved_map_no", "approved_map_date",
+  "permit_no", "permit_date", "compounded_map_no", "compounded_map_date", "authority_name",
+]
+
 /** Rebuild the per-floor working from the stored engine snapshot (Decimals were saved as strings). */
 function detailFromSnapshot(snapshot: unknown): DetailResults | null {
   const r = (snapshot as { result?: { circle?: Record<string, unknown>; market?: { floors?: Record<string, unknown>[] } } })
@@ -41,6 +47,14 @@ export default async function ValuationPage({
       case_number: true,
       area_sqmt: true,
       netPlotAreaSqmt: true,
+      mapPlotAreaSqmt: true,
+      roadWideningDeductionSqmt: true,
+      approved_map_no: true,
+      approved_map_date: true,
+      compounded_map_no: true,
+      compounded_map_date: true,
+      map_authority: true,
+      date_valuation: true,
       firm: { select: { settings: { select: { realisablePct: true, distressPct: true } } } },
     },
   })
@@ -56,7 +70,7 @@ export default async function ValuationPage({
     )
   }
 
-  const [siteVisit, inputs, dbResults, savedFloors] = await Promise.all([
+  const [siteVisit, inputs, dbResults, savedFloors, mapFields] = await Promise.all([
     prisma.siteVisit.findFirst({
       where: { case_id: caseId },
       select: {
@@ -75,7 +89,29 @@ export default async function ValuationPage({
       orderBy: { calculated_at: "desc" },
     }),
     prisma.buildingFloor.findMany({ where: { caseId }, orderBy: { sortOrder: "asc" } }),
+    prisma.extractedField.findMany({
+      where: { case_id: caseId, field_name: { in: MAP_FIELDS } },
+      select: { field_name: true, field_value: true, verified_value: true },
+    }),
   ])
+
+  // Map details: saved case value first, else what extraction read (reviewed value wins).
+  const ex = (name: string) => {
+    const f = mapFields.find((x) => x.field_name === name)
+    return (f?.verified_value ?? f?.field_value ?? "").trim()
+  }
+  const dot = (d: string) => d.replace(/\//g, ".")
+  const initialMap = {
+    map_plot_area_sqmt: c.mapPlotAreaSqmt?.toString() ?? ex("total_plot_area_from_map"),
+    road_widening_sqmt:
+      c.mapPlotAreaSqmt != null ? (c.roadWideningDeductionSqmt?.toString() ?? "") : ex("road_widening_area"),
+    approved_map_no: c.approved_map_no ?? (ex("approved_map_no") || ex("permit_no")),
+    approved_map_date: c.approved_map_date ?? dot(ex("approved_map_date") || ex("permit_date")),
+    compounded_map_no: c.compounded_map_no ?? ex("compounded_map_no"),
+    compounded_map_date: c.compounded_map_date ?? dot(ex("compounded_map_date")),
+    map_authority: c.map_authority ?? ex("authority_name"),
+    date_valuation: c.date_valuation ? c.date_valuation.toISOString().slice(0, 10) : "",
+  }
 
   // Engine reads BuildingFloor rows. Until a case has some, pre-fill from the
   // legacy site-visit plinth areas + GF/FF rates so the valuer only reviews.
@@ -127,6 +163,8 @@ export default async function ValuationPage({
     ? {
         land_circle_rate: inputs.land_circle_rate,
         circle_rate_ref: inputs.circle_rate_ref,
+        circle_rate_locality: inputs.circle_rate_locality,
+        tin_shed_circle_rate: inputs.tin_shed_circle_rate?.toNumber() ?? null,
         adopted_land_rate: inputs.adopted_land_rate,
         market_rate_basis: inputs.market_rate_basis,
         construction_circle_rate: inputs.construction_circle_rate,
@@ -163,6 +201,7 @@ export default async function ValuationPage({
         caseId={caseId}
         caseNumber={c.case_number}
         initialDetail={dbResults ? detailFromSnapshot(dbResults.calculation_inputs) : null}
+        initialMap={initialMap}
         initialNetPlotArea={c.netPlotAreaSqmt?.toNumber() ?? c.area_sqmt ?? null}
         initialFloors={initialFloors}
         floorsArePrefilled={floorsArePrefilled}

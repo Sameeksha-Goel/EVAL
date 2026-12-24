@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/db/prisma"
+import { Prisma } from "@prisma/client"
 import { runValuation, toFlatResults } from "@/lib/valuation/adapter"
 
 export async function GET(
@@ -65,6 +66,8 @@ export async function POST(
     case_id: caseId,
     land_circle_rate: body.land_circle_rate ?? null,
     circle_rate_ref: body.circle_rate_ref ?? null,
+    circle_rate_locality: text(body.circle_rate_locality),
+    tin_shed_circle_rate: body.tin_shed_circle_rate ?? null,
     construction_circle_rate: body.construction_circle_rate ?? null,
     construction_class: body.construction_class ?? null,
     adopted_land_rate: body.adopted_land_rate ?? null,
@@ -84,9 +87,23 @@ export async function POST(
 
   // Net plot area and per-floor rows are what the engine actually reads
   // (Case.netPlotAreaSqmt + BuildingFloor). Validate before writing anything.
-  const netArea = body.net_plot_area_sqmt == null || body.net_plot_area_sqmt === "" ? null : Number(body.net_plot_area_sqmt)
+  const num = (v: unknown) => (v == null || v === "" ? null : Number(v))
+  const mapArea = num(body.map_plot_area_sqmt)
+  const roadWidening = num(body.road_widening_sqmt) ?? 0
+  if (mapArea !== null && (!Number.isFinite(mapArea) || mapArea <= 0))
+    return NextResponse.json({ error: "Plot area as per map must be a positive number." }, { status: 400 })
+  if (!Number.isFinite(roadWidening) || roadWidening < 0 || (mapArea !== null && roadWidening >= mapArea))
+    return NextResponse.json({ error: "Road widening must be zero or more, and less than the map plot area." }, { status: 400 })
+  // With a map area, net is derived (exact decimal) so the report's "map - road widening = net" adds up.
+  const netArea =
+    mapArea !== null
+      ? new Prisma.Decimal(mapArea).minus(roadWidening).toNumber()
+      : num(body.net_plot_area_sqmt)
   if (netArea !== null && (!Number.isFinite(netArea) || netArea < 0))
     return NextResponse.json({ error: "Net plot area must be a positive number." }, { status: 400 })
+  const dateValuation = body.date_valuation ? new Date(String(body.date_valuation)) : null
+  if (dateValuation && Number.isNaN(dateValuation.getTime()))
+    return NextResponse.json({ error: "Valuation date is not a valid date." }, { status: 400 })
 
   const floorsIn: unknown[] | null = Array.isArray(body.floors) ? body.floors : null
   const floors = (floorsIn ?? []).map((f, i) => {
@@ -122,7 +139,22 @@ export async function POST(
     } else {
       await tx.valuationInput.create({ data: inputData })
     }
-    if ("net_plot_area_sqmt" in body) {
+    if ("map_plot_area_sqmt" in body) {
+      await tx.case.update({
+        where: { id: caseId },
+        data: {
+          netPlotAreaSqmt: netArea,
+          mapPlotAreaSqmt: mapArea,
+          roadWideningDeductionSqmt: roadWidening,
+          approved_map_no: text(body.approved_map_no),
+          approved_map_date: text(body.approved_map_date),
+          compounded_map_no: text(body.compounded_map_no),
+          compounded_map_date: text(body.compounded_map_date),
+          map_authority: text(body.map_authority),
+          date_valuation: dateValuation,
+        },
+      })
+    } else if ("net_plot_area_sqmt" in body) {
       await tx.case.update({ where: { id: caseId }, data: { netPlotAreaSqmt: netArea } })
     }
     // Only replace floors when the client sent the list (older clients omit it).
@@ -151,4 +183,8 @@ function toDetailResults(r: Awaited<ReturnType<typeof runValuation>>) {
       suggestedDepreciationPct: f.suggestedDepreciationPct?.toNumber() ?? null,
     })),
   }
+}
+
+function text(v: unknown): string | null {
+  return typeof v === "string" && v.trim() ? v.trim() : null
 }

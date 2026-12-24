@@ -3,6 +3,7 @@ import PizZip from "pizzip"
 import fs from "fs"
 import path from "path"
 import { prisma } from "@/lib/db/prisma"
+import { downloadFileBuffer } from "@/lib/storage/s3"
 import { numberToIndianWords, formatDate } from "@/lib/reports/generate-html"
 
 // Firm's own report format (Sections I–XIV + Declaration + Format F), built from a real signed report.
@@ -67,6 +68,56 @@ type Snapshot = {
 }
 type Item = { label: string; value: string | number }
 
+/**
+ * Plot-area lines (items II.8-10 and Part A). With a map area the page shows
+ * "map - road widening = net", and that must add up: throws if the saved net
+ * plot area disagrees (valuation not recalculated after editing the map area).
+ */
+export function plotAreaLines(a: { deedArea: number; mapArea: number; roadWidening: number; net: number; compounded: boolean }) {
+  if (a.mapArea && Math.abs(a.mapArea - a.roadWidening - a.net) > 0.005)
+    throw new Error(
+      `Net plot area ${inr(a.net)} does not equal map area ${inr(a.mapArea)} minus road widening ${inr(a.roadWidening)}. Open Valuation and click Calculate.`,
+    )
+  const gross = a.mapArea || a.net + a.roadWidening
+  return {
+    area_deeds_line: a.deedArea ? `${inr(a.deedArea)} Sqmt.  (As per deeds)` : "",
+    area_map_line: a.mapArea ? `${inr(a.mapArea)} Sqmt.    (As per ${a.compounded ? "compounded map" : "map"})` : "",
+    road_widening_area: a.roadWidening ? `${inr(a.roadWidening)} Sqmt.` : "Nil",
+    net_area_working: a.roadWidening ? `${inr(gross)} – ${inr(a.roadWidening)} = ${inr(a.net)} Sqmt.` : `${inr(a.net)} Sqmt.`,
+  }
+}
+
+/** Items III.2 / IV.17: approved map, then compounded map, each with its date. */
+export function mapsText(m: { approvedNo: string; approvedDate: string; compoundedNo: string; compoundedDate: string }): string {
+  const line = (kind: string, no: string, date: string) => `${kind} map no. ${no}${date ? ` dated ${date}` : ""}`
+  const lines = [
+    m.approvedNo && line("Approved", m.approvedNo, m.approvedDate),
+    m.compoundedNo && line("Compounded", m.compoundedNo, m.compoundedDate),
+  ].filter(Boolean)
+  return lines.length ? lines.map((l, i) => `${i + 1}. ${l}`).join("\n") : "N.A."
+}
+
+/** Letterhead logo box height; width follows the logo's aspect ratio. */
+const LOGO_HEIGHT_EMU = 1080000 // ~3 cm
+
+/**
+ * Swap the template's placeholder logo (word/media/logo.png) for the firm's
+ * PNG and resize its box to the logo's aspect ratio. PNG only: the template
+ * declares the part as image/png.
+ */
+export function setHeaderLogo(zip: PizZip, png: Buffer): void {
+  if (png.subarray(1, 4).toString() !== "PNG") throw new Error("Firm logo must be a PNG file.")
+  const w = png.readUInt32BE(16)
+  const h = png.readUInt32BE(20)
+  const cx = Math.round((LOGO_HEIGHT_EMU * w) / h)
+  zip.file("word/media/logo.png", png)
+  const hdr = zip.file("word/header1.xml")!.asText()
+  zip.file(
+    "word/header1.xml",
+    hdr.replace(/(<wp:extent|<a:ext) cx="\d+" cy="\d+"/g, `$1 cx="${cx}" cy="${LOGO_HEIGHT_EMU}"`),
+  )
+}
+
 export async function generateDocxReport(caseId: string): Promise<Buffer> {
   const c = await prisma.case.findUnique({ where: { id: caseId }, include: { firm: true } })
   if (!c) throw new Error(`Case not found: ${caseId}`)
@@ -86,7 +137,8 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
 
   const get = (name: string) => {
     const f = fields.find((x) => x.field_name === name)
-    return (f?.verified_value || f?.field_value || "").trim()
+    // A reviewed value wins even when cleared to "" (e.g. deed boundaries the deed doesn't state).
+    return (f?.verified_value ?? f?.field_value ?? "").trim()
   }
   const multi = (v: string) => v.split(/\s*&\s*/).map((x) => x.trim()).filter(Boolean)
   const nature = NATURE[c.property_nature ?? ""] ?? "Residential"
@@ -119,6 +171,7 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
   // Areas
   const net = Number(input.netPlotAreaSqmt)
   const roadWidening = Number(c.roadWideningDeductionSqmt ?? 0)
+  const mapArea = Number(c.mapPlotAreaSqmt ?? 0)
   const parcelRows = parcels.map((p, i) => {
     const sqmt = Number(p.areaSqmt)
     return {
@@ -133,7 +186,6 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
   })
   const parcelsTotal = parcelRows.reduce((s, p) => s + p.sqmt, 0)
   const deedArea = parcelsTotal || Number(c.totalPlotAreaSqmt ?? 0) || Number(get("area_sqmt")) || 0
-  const mapArea = Number(get("total_plot_area_from_map")) || 0
 
   // Building
   const floorRows = market.floors.map((f, i) => {
@@ -178,6 +230,7 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
   const mult = Number(vi?.construction_circle_multiplier ?? 0)
   const bw = Number(circle.boundaryWallValue)
   const cls = vi?.construction_class ?? "Construction"
+  const tinShed = Number(vi?.tin_shed_circle_rate ?? 0)
 
   // Site
   const yes = (b: boolean | null | undefined) => (b ? "Yes" : "No")
@@ -187,13 +240,29 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
     .map((k) => [k, get(`boundary_${k}`)] as const)
     .filter(([, v]) => v)
   const dim = (m: number | null | undefined) => (m != null ? `${m} m.` : "—")
-  const map = [get("permit_no"), get("permit_date") && `dated ${get("permit_date")}`].filter(Boolean).join(" ")
+  const dot = (d: string) => d.replace(/\//g, ".")
+  const maps = mapsText({
+    approvedNo: c.approved_map_no ?? (get("approved_map_no") || get("permit_no")),
+    approvedDate: c.approved_map_date ?? dot(get("approved_map_date") || get("permit_date")),
+    compoundedNo: c.compounded_map_no ?? get("compounded_map_no"),
+    compoundedDate: c.compounded_map_date ?? dot(get("compounded_map_date")),
+  })
 
   const saleConsideration = Number(get("sale_consideration")) || 0
   const stampDuty = Number(get("stamp_duty_amount")) || 0
-  const dateValuation = formatDate(c.date_valuation ?? new Date())
+  if (!c.date_valuation) throw new Error("No valuation date: set 'Date of valuation' on the Valuation page first.")
+  const dateValuation = formatDate(c.date_valuation)
 
   const data = {
+    // Letterhead (word/header1.xml), repeated on every page.
+    firm_name: c.firm.name,
+    firm_address: [c.firm.address, c.firm.city].filter(Boolean).join(", "),
+    firm_phone: c.firm.phone ?? "",
+    firm_email: c.firm.email ?? "",
+    valuer_designation: c.firm.valuer_designation ?? "",
+    valuer_reg_no: c.firm.valuer_reg_no ?? "",
+    fiv_reg_no: c.firm.fiv_reg_no ?? "",
+    ibbi_reg_no: c.firm.ibbi_reg_no ?? "",
     valuer_name: c.firm.valuer_name ?? "",
     date_inspection: formatDate(c.date_inspection ?? sv?.visited_at ?? null),
     date_valuation: dateValuation,
@@ -217,12 +286,7 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
     gps_lat: sv?.gps_lat ?? "",
     gps_lng: sv?.gps_lng ?? "",
 
-    area_deeds_line: deedArea ? `${inr(deedArea)} Sqmt.  (As per deeds)` : "",
-    area_map_line: mapArea ? `${inr(mapArea)} Sqmt.    (As per map)` : "",
-    road_widening_area: roadWidening ? `${inr(roadWidening)} Sqmt.` : "Nil",
-    net_area_working: roadWidening
-      ? `${inr(net + roadWidening)} – ${inr(roadWidening)} = ${inr(net)} Sqmt.`
-      : `${inr(net)} Sqmt.`,
+    ...plotAreaLines({ deedArea, mapArea, roadWidening, net, compounded: !!(c.compounded_map_no ?? get("compounded_map_no")) }),
     net_area: inr(net),
     parcels: parcelRows,
     parcels_total_acre: parcelsTotal ? (parcelsTotal / SQMT_PER_ACRE).toFixed(2) : "",
@@ -248,8 +312,8 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
     carpet_area: inr(plinthTotal * 0.8), // firm convention: carpet = 80% of plinth
     ground_coverage: groundFloor ? inr(groundFloor.plinthAreaSqmt) : "—",
     far_consumed: net ? (plinthTotal / net).toFixed(2) : "—",
-    maps_text: map ? `1. Approved map no. ${map}` : "N.A.",
-    map_authority: get("authority_name") || "—",
+    maps_text: maps,
+    map_authority: c.map_authority || get("authority_name") || "—",
 
     water: yes(sv?.water_available),
     sewerage: yes(sv?.sewerage_available),
@@ -266,11 +330,13 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
     fire_fighting: "—",
     rain_water: "—",
 
-    circle_rate_line: `${vi?.circle_rate_ref ?? "Guideline rate"}  :  ${circleWorking}`,
+    // Row label is the locality only; circle_rate_ref is an internal note and is not printed.
+    circle_rate_line: `${vi?.circle_rate_locality || "Guideline rate"}  :  ${circleWorking}`,
     circle_rate_working: circleWorking,
-    construction_circle_line: mult
-      ? `(${cls})  :  Rs. ${inr(cc / mult)} x ${mult.toFixed(2)} = Rs. ${inr(cc)} per Sqmt.`
-      : `(${cls})  :  Rs. ${inr(cc)} per Sqmt.`,
+    construction_circle_line: [
+      mult ? `(${cls})  :  Rs. ${inr(cc / mult)} x ${mult.toFixed(2)} = Rs. ${inr(cc)} per Sqmt.` : `(${cls})  :  Rs. ${inr(cc)} per Sqmt.`,
+      tinShed && (mult ? `(Tin shed)  :  Rs. ${inr(tinShed)} x ${mult.toFixed(2)} = Rs. ${inr(tinShed * mult)} per Sqmt.` : `(Tin shed)  :  Rs. ${inr(tinShed)} per Sqmt.`),
+    ].filter(Boolean).join("\n"),
     guideline_formula: `(${inr(net)} X ${inr(eff)}) + (${inr(plinthTotal)} X ${inr(cc)})${bw ? ` + ${inr(bw)}` : ""}`,
     guideline_terms: `Rs. ${inr(circle.landValue)} + Rs. ${inr(circle.buildingValue)}${bw ? ` + Rs. ${inr(bw)}` : ""}`,
     guideline_raw: inr(circle.guidelineValueRaw),
@@ -299,6 +365,7 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
   }
 
   const zip = new PizZip(fs.readFileSync(path.join(process.cwd(), TEMPLATE)))
+  if (c.firm.logo_url) setHeaderLogo(zip, await downloadFileBuffer(c.firm.logo_url))
   const doc = new Docxtemplater(zip, { paragraphLoop: true, linebreaks: true, nullGetter: () => "" })
   doc.render(data)
   return doc.getZip().generate({ type: "nodebuffer", compression: "DEFLATE" })

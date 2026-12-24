@@ -106,6 +106,15 @@ model Case {
   roadWideningDeductionSqmt  Decimal?       @default(0) @db.Decimal(14, 4)
   /// totalPlotAreaSqmt - roadWideningDeductionSqmt. Computed on write.
   netPlotAreaSqmt            Decimal?       @db.Decimal(14, 4)
+  /// Plot area per the approved/compounded map area statement. When set, net = this - road widening.
+  mapPlotAreaSqmt            Decimal?       @db.Decimal(14, 4)
+  /// Report items III.2 / IV.17. Prefilled from map extraction, corrected on the Valuation page.
+  approved_map_no            String?
+  approved_map_date          String?
+  compounded_map_no          String?
+  compounded_map_date        String?
+  /// Report item III.3, e.g. "Moradabad Development Authority".
+  map_authority              String?
   adoptedExtentSqmt          Decimal?       @db.Decimal(14, 4)
   adoptedExtentSource        AdoptedSource?
 
@@ -289,6 +298,10 @@ model ValuationInput {
   land_circle_rate         Float?
   /// @deprecated superseded by circleRateSourceRef.
   circle_rate_ref          String?
+  /// Row label in report XIV(i), e.g. the locality / road name. circle_rate_ref stays an internal note.
+  circle_rate_locality     String?
+  /// Optional base tin-shed construction circle rate; printed x construction_circle_multiplier.
+  tin_shed_circle_rate     Decimal? @db.Decimal(14, 2)
   construction_circle_rate Float?
   construction_class       String?
   adopted_land_rate        Float?

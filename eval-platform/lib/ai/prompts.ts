@@ -60,10 +60,10 @@ Extract these fields:
 - colony_name: Colony, scheme, or society name. Null for agricultural land in a village with no colony.
 - tehsil: Tehsil name
 - district: District name
-- boundary_north: Northern boundary description
-- boundary_south: Southern boundary description
-- boundary_east: Eastern boundary description
-- boundary_west: Western boundary description
+- boundary_north: Northern boundary (chauhaddi) exactly as the deed's written text states it. Null if the deed's text does not state it. Never take it from a site sketch, photo, or another document.
+- boundary_south: Southern boundary — same rule as boundary_north
+- boundary_east: Eastern boundary — same rule as boundary_north
+- boundary_west: Western boundary — same rule as boundary_north
 - circle_rate_per_sqmt: Government circle rate per square meter — number only. Only if the deed states it.
 - sale_consideration: Total sale price in rupees (bainama / pratiphal amount) — number only
 - market_value: Market value assessed for stamp duty (maliyat / bazaar mulya) in rupees — number only
@@ -89,6 +89,26 @@ This is a property map certificate (Naksha Praman Patra) issued by a municipal a
 - total_coverage_area: Permissible ground coverage area in sqmt — number only
 - total_far_area: FAR permissible area in sqmt — number only
 - total_bua: Total built-up area in sqmt — number only
+- architect_name: Architect or designer name only. No registration number here.
+- architect_reg_no: Architect registration number${CLOSING}`
+
+const MAP_DRAWING_PROMPT = `${BASE_INSTRUCTION}
+
+This is an approved or compounded building map drawing (architectural sanction plan) issued by a development authority. The figures are in the AREA STATEMENT table, the floor-wise area table, the title block, and the sanction/compounding stamp. Read those tables cell by cell. Extract these fields:
+
+- authority_name: Full name of the sanctioning authority, e.g. "Moradabad Development Authority"
+- approved_map_no: Original approved/sanctioned map number exactly as written, including any prefix and the financial-year part, e.g. "BF/XX/VC/123/2004-05". Do not split or re-punctuate it.
+- approved_map_date: Date of the original approval (DD/MM/YYYY)
+- compounded_map_no: Compounding (shaman) map number, if this is a compounded map, e.g. "45/2010". Null if not compounded.
+- compounded_map_date: Date of the compounding approval (DD/MM/YYYY). Null if not compounded.
+- total_plot_area_from_map: Total plot area from the area statement in sqmt — number only. This is the plot area BEFORE any road-widening deduction.
+- road_widening_area: Area left/surrendered for road widening in sqmt — number only. Null if the statement has no such row; "0" only if it says nil.
+- net_plot_area_from_map: Net plot area after road widening, if the statement gives it, in sqmt — number only
+- khasra_breakdown: Khasra numbers with their areas as listed, e.g. "101/2: 1200.00; 102/1: 800.50". Null if not listed.
+- floor_plinth_areas: Covered/plinth area per floor from the floor-wise table, in sqmt, e.g. "G.F.: 410.25; F.F.: 395.00; Mumty: 18.40"
+- total_covered_area: Total covered/built-up area in sqmt — number only
+- far_achieved: FAR achieved/proposed as stated — number only
+- ground_coverage_pct: Ground coverage achieved as a percentage — number only
 - architect_name: Architect or designer name only. No registration number here.
 - architect_reg_no: Architect registration number${CLOSING}`
 
@@ -148,6 +168,8 @@ export function getExtractionPrompt(documentType: string): string | null {
     case "map_certificate_written":
     case "map_certificate_digital":
       return MAP_CERT_PROMPT
+    case "approved_map_drawing":
+      return MAP_DRAWING_PROMPT
     case "agreement_to_sale":
       return AGREEMENT_PROMPT
     default:
