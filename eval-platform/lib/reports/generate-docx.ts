@@ -6,13 +6,14 @@ import { prisma } from "@/lib/db/prisma"
 import { downloadFileBuffer } from "@/lib/storage/s3"
 import { FIRM_ACRE_SQMT } from "@/lib/valuation/acre"
 import {
-  appendEnclosures, categoryLabel, circleRateBookPages, enclosuresList, googleStaticMap, prepareImages,
+  appendEnclosures, categoryLabel, circleRateBookPages, enclosuresList, googleStaticMap, prepareImages, toPortrait,
   type EnclosureSection,
 } from "@/lib/reports/enclosures"
 import { numberToIndianWords, formatDate } from "@/lib/reports/generate-html"
 
 // Firm's own report format (Sections I–XIV + Declaration + Format F), built from a real signed report.
 const TEMPLATE = "public/templates/firm_report_template.docx"
+const STAMP = "public/assets/firm_stamp.png"
 
 /** Indian grouping, 2 decimals: 25730000 -> "2,57,30,000.00". */
 const inr = (n: unknown) =>
@@ -194,9 +195,13 @@ async function loadEnclosures(
       title: "PHOTOGRAPHS OF THE PROPERTY",
       listText: "Photographs of the property",
       grid: true,
-      images: await prep(
-        await Promise.all(photos.map((ph) => downloadFileBuffer(ph.file_url))),
-        photos.map((ph) => (ph.category ? categoryLabel(ph.category) : (ph.caption ?? "Photograph"))),
+      images: await Promise.all(
+        (
+          await prep(
+            await Promise.all(photos.map((ph) => downloadFileBuffer(ph.file_url))),
+            photos.map((ph) => (ph.category ? categoryLabel(ph.category) : (ph.caption ?? "Photograph"))),
+          )
+        ).map(toPortrait),
       ),
     },
   ]
@@ -451,6 +456,8 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
   if (c.firm.logo_url) setHeaderLogo(zip, await downloadFileBuffer(c.firm.logo_url))
   const doc = new Docxtemplater(zip, { paragraphLoop: true, linebreaks: true, nullGetter: () => "" })
   doc.render(data)
-  appendEnclosures(doc.getZip(), enclosures)
+  // Firm's round seal on every enclosure page; skipped until the asset is added.
+  const stampPath = path.join(process.cwd(), STAMP)
+  appendEnclosures(doc.getZip(), enclosures, fs.existsSync(stampPath) ? fs.readFileSync(stampPath) : null)
   return doc.getZip().generate({ type: "nodebuffer", compression: "DEFLATE" })
 }
