@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/db/prisma"
-import { downloadFileBuffer } from "@/lib/storage/s3"
+import { previewResponse } from "@/lib/reports/preview"
 
 // Streams the *actual* generated .docx (same file as Download) so it can be
 // rendered client-side with docx-preview. This guarantees View and Download
@@ -27,15 +27,5 @@ export async function GET(
   if (!report || !report.file_url)
     return NextResponse.json({ error: "No report found." }, { status: 404 })
 
-  try {
-    const buffer = await downloadFileBuffer(report.file_url)
-    return new NextResponse(buffer, {
-      headers: {
-        "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "Cache-Control": "no-store",
-      },
-    })
-  } catch {
-    return NextResponse.json({ error: "Failed to load report file." }, { status: 500 })
-  }
+  return previewResponse(report.file_url)
 }
