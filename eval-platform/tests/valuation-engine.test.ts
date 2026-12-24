@@ -101,6 +101,11 @@ test("rounding rules", () => {
   eq(applyRounding(new Decimal("123.45"), "none"), "123.45", "none")
 })
 
+test("nearest_lakh: exact .50 lakh ties round DOWN, anything above rounds up", () => {
+  eq(applyRounding(new Decimal("316050000"), "nearest_lakh"), "316000000", "3160.50 lakh -> 3160 lakh")
+  eq(applyRounding(new Decimal("316050001"), "nearest_lakh"), "316100000", "just over half -> up")
+})
+
 // ---------------------------------------------------------------- words
 
 test("amountInWords: Indian numbering", () => {
@@ -147,24 +152,10 @@ test("OPEN Q1 — guidelineValue: nearest_thousand does not reproduce the report
   )
 })
 
-test("OPEN Q2 — realisable/distress: report figures are not fmv x pct", () => {
-  eq(result.market.realisableValue, "358190000", "realisableValue (fmv x 85%)")
-  eq(result.market.distressValue, "316050000", "distressValue (fmv x 75%)")
-
-  const rDelta = new Decimal(REPORTED.realisableValue).minus(result.market.realisableValue)
-  const dDelta = new Decimal(REPORTED.distressValue).minus(result.market.distressValue)
-  assert.equal(rDelta.toString(), "10000")
-  assert.equal(dDelta.toString(), "-50000")
-
-  OPEN.push(
-    `Q2 realisableValue: computed ${result.market.realisableValue} | report ` +
-      `${REPORTED.realisableValue} | delta +${rDelta}\n` +
-      `   distressValue:   computed ${result.market.distressValue} | report ` +
-      `${REPORTED.distressValue} | delta ${dDelta}\n` +
-      `   No half-up rounding rule fits both. nearest_lakh gives 358200000 (matches) ` +
-      `and 316100000 (does not). down_to_lakh gives 358100000 (does not) and ` +
-      `316000000 (matches). Likely two separate manual roundings, not a rule.`,
-  )
+test("Q2 resolved — realisable/distress round to nearest lakh, ties down (valuer-confirmed)", () => {
+  // fmv 421400000 x 85% = 358190000 -> 358200000; x 75% = 316050000 (exact .50 lakh tie) -> 316000000
+  eq(result.market.realisableValue, REPORTED.realisableValue, "realisableValue")
+  eq(result.market.distressValue, REPORTED.distressValue, "distressValue")
 })
 
 test("OPEN Q3 — parcel acres do not convert to the report's total area", () => {

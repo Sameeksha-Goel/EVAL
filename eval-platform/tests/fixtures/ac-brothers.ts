@@ -55,7 +55,7 @@ export const FIRM_SETTINGS = {
   distressPct: "75",
   buildingTotalLifeYears: 75,
   guidelineRounding: "nearest_thousand" as const,
-  fmvRounding: "down_to_lakh" as const,
+  fmvRounding: "nearest_lakh" as const,
   // Region units deliberately unconfigured — this case is in acres.
   bighaToSqmt: null,
   biswaToSqmt: null,

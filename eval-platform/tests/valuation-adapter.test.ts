@@ -40,7 +40,7 @@ const ROWS: AdapterRows = {
   ],
   settings: {
     realisablePct: "85", distressPct: "75", buildingTotalLifeYears: 75,
-    guidelineRounding: "nearest_thousand", fmvRounding: "down_to_lakh",
+    guidelineRounding: "nearest_thousand", fmvRounding: "nearest_lakh",
     defaultRccRateResidential: 18000, defaultRccRateOther: 17000,
   },
 }
@@ -51,8 +51,8 @@ test("adapter: DB rows -> CalcInput -> engine reproduces A.C. Brothers", () => {
   assert.equal(r.circle.buildingValue.toString(), "140264960")
   assert.equal(r.circle.guidelineValue.toString(), "397157000")
   assert.equal(r.market.fairMarketValue.toString(), "421400000")
-  assert.equal(r.market.realisableValue.toString(), "358190000")
-  assert.equal(r.market.distressValue.toString(), "316050000")
+  assert.equal(r.market.realisableValue.toString(), "358200000")
+  assert.equal(r.market.distressValue.toString(), "316000000")
   const net = (l: string) => r.market.floors.find((f) => f.floorLabel === l)!.netValue.toString()
   assert.equal(net("Basement"), "39258405")
   assert.equal(net("G.F."), "48150630")
@@ -63,8 +63,8 @@ test("adapter: DB rows -> CalcInput -> engine reproduces A.C. Brothers", () => {
 test("adapter: per-case realisable_pct override wins over firm setting (E-22 used 90%)", () => {
   const withOverride: AdapterRows = { ...ROWS, vi: { ...ROWS.vi!, realisable_pct: 90 } }
   const r = valuate(toCalcInput(withOverride))
-  // 421400000 x 90%
-  assert.equal(r.market.realisableValue.toString(), "379260000")
+  // 421400000 x 90% = 379260000 -> nearest lakh
+  assert.equal(r.market.realisableValue.toString(), "379300000")
 })
 
 test("step 5: replacement rate defaults by property nature when floor rate absent", () => {

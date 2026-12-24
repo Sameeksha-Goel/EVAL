@@ -506,7 +506,7 @@ model FirmSettings {
   buildingTotalLifeYears    Int          @default(75)
   defaultDepreciationPct    Decimal      @default(10) @db.Decimal(6, 3)
   guidelineRounding         RoundingRule @default(nearest_thousand)
-  fmvRounding               RoundingRule @default(down_to_lakh)
+  fmvRounding               RoundingRule @default(nearest_lakh)
   /// Region-specific. NULL = bigha unsupported for this firm; units.ts throws
   /// UnitNotConfiguredError rather than guessing.
   bighaToSqmt               Decimal?     @db.Decimal(14, 6)

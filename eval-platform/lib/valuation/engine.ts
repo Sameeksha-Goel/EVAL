@@ -24,9 +24,9 @@ export type RoundingRule =
 const d = (v: DecimalLike): Decimal => new Decimal(v.toString())
 const ZERO = new Decimal(0)
 
-/** Rounding is commercial half-up, not banker's. See docs/valuation-notes for why. */
-function roundToMultiple(value: Decimal, multiple: string): Decimal {
-  return value.div(multiple).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).times(multiple)
+/** Rounding is commercial half-up, not banker's, unless a rule says otherwise. */
+function roundToMultiple(value: Decimal, multiple: string, mode: Decimal.Rounding = Decimal.ROUND_HALF_UP): Decimal {
+  return value.div(multiple).toDecimalPlaces(0, mode).times(multiple)
 }
 
 export function applyRounding(value: Decimal, rule: RoundingRule): Decimal {
@@ -38,7 +38,8 @@ export function applyRounding(value: Decimal, rule: RoundingRule): Decimal {
     case "nearest_ten_thousand":
       return roundToMultiple(value, "10000")
     case "nearest_lakh":
-      return roundToMultiple(value, "100000")
+      // Valuer-confirmed: an exact half lakh rounds DOWN (x.50 lakh -> x lakh).
+      return roundToMultiple(value, "100000", Decimal.ROUND_HALF_DOWN)
     case "down_to_lakh":
       return value.div("100000").floor().times("100000")
   }
@@ -235,8 +236,9 @@ export function marketRateValuation(input: CalcInput): MarketRateResult {
     servicesTotal,
     totalMarketValue,
     fairMarketValue,
-    realisableValue: fairMarketValue.times(d(firmSettings.realisablePct)).div(100),
-    distressValue: fairMarketValue.times(d(firmSettings.distressPct)).div(100),
+    // Same rounding rule as the FMV (valuer-confirmed: all three final values).
+    realisableValue: applyRounding(fairMarketValue.times(d(firmSettings.realisablePct)).div(100), firmSettings.fmvRounding),
+    distressValue: applyRounding(fairMarketValue.times(d(firmSettings.distressPct)).div(100), firmSettings.fmvRounding),
   }
 }
 

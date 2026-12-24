@@ -103,7 +103,7 @@ export function toCalcInput(r: AdapterRows): CalcInput {
       distressPct: vi?.distress_pct ?? s?.distressPct ?? 75,
       buildingTotalLifeYears: s?.buildingTotalLifeYears ?? 75,
       guidelineRounding: (s?.guidelineRounding as RoundingRule) ?? "nearest_thousand",
-      fmvRounding: (s?.fmvRounding as RoundingRule) ?? "down_to_lakh",
+      fmvRounding: (s?.fmvRounding as RoundingRule) ?? "nearest_lakh",
     },
   }
 }
