@@ -33,6 +33,7 @@ test("maps: approved + compounded each with date; none -> N.A.", () => {
 test("approved map drawing has its own prompt reading the area statement", () => {
   const p = getExtractionPrompt("approved_map_drawing")
   assert.ok(p, "approved_map_drawing must not fall through to 'no prompt'")
+  assert.match(p!, /CROSS-CHECK/)
   for (const f of ["road_widening_area", "total_plot_area_from_map", "compounded_map_no", "floor_plinth_areas", "khasra_breakdown", "approved_map_no"])
     assert.ok(p!.includes(`- ${f}:`), f)
 })

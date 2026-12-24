@@ -110,7 +110,9 @@ This is an approved or compounded building map drawing (architectural sanction p
 - far_achieved: FAR achieved/proposed as stated — number only
 - ground_coverage_pct: Ground coverage achieved as a percentage — number only
 - architect_name: Architect or designer name only. No registration number here.
-- architect_reg_no: Architect registration number${CLOSING}`
+- architect_reg_no: Architect registration number
+
+CROSS-CHECK before answering: total_plot_area_from_map - road_widening_area must equal net_plot_area_from_map (within 0.05). Small-print digits are easy to misread (e.g. 5051.00 vs 5951.08). If the three figures do not add up, re-read each of them in the area statement. If they still disagree, keep what the document shows, lower the confidence of the doubtful figure, and state the mismatch and your arithmetic in its confidence_reason.${CLOSING}`
 
 const AGREEMENT_PROMPT = `${BASE_INSTRUCTION}
 
