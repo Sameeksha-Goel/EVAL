@@ -3,6 +3,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/db/prisma"
 import { Prisma } from "@prisma/client"
 import { runValuation, toFlatResults } from "@/lib/valuation/adapter"
+import { FIRM_ACRE_SQMT } from "@/lib/valuation/acre"
 
 export async function GET(
   _req: NextRequest,
@@ -101,6 +102,24 @@ export async function POST(
       : num(body.net_plot_area_sqmt)
   if (netArea !== null && (!Number.isFinite(netArea) || netArea < 0))
     return NextResponse.json({ error: "Net plot area must be a positive number." }, { status: 400 })
+  const parcelsIn: unknown[] | null = Array.isArray(body.parcels) ? body.parcels : null
+  const parcels = (parcelsIn ?? []).map((p, i) => {
+    const r = (p ?? {}) as Record<string, unknown>
+    const acres = new Prisma.Decimal(Number(r.acres) || 0)
+    return {
+      caseId,
+      sortOrder: i,
+      deedNo: text(r.deedNo),
+      ownerNames: text(r.owner) ? [text(r.owner)!] : [],
+      khasraNo: text(r.khasraNo),
+      areaValue: acres,
+      areaUnit: "acre" as const,
+      areaSqmt: acres.times(FIRM_ACRE_SQMT),
+    }
+  })
+  if (parcels.some((p) => p.areaValue.lte(0)))
+    return NextResponse.json({ error: "Each land parcel needs an area in acres greater than 0." }, { status: 400 })
+
   const dateValuation = body.date_valuation ? new Date(String(body.date_valuation)) : null
   if (dateValuation && Number.isNaN(dateValuation.getTime()))
     return NextResponse.json({ error: "Valuation date is not a valid date." }, { status: 400 })
@@ -152,10 +171,20 @@ export async function POST(
           compounded_map_date: text(body.compounded_map_date),
           map_authority: text(body.map_authority),
           date_valuation: dateValuation,
+          owner_mobile: text(body.owner_mobile),
         },
       })
     } else if ("net_plot_area_sqmt" in body) {
       await tx.case.update({ where: { id: caseId }, data: { netPlotAreaSqmt: netArea } })
+    }
+    // Parcels define the deed total (as per deeds), like at case creation.
+    if (parcelsIn) {
+      await tx.landParcel.deleteMany({ where: { caseId } })
+      if (parcels.length > 0) await tx.landParcel.createMany({ data: parcels })
+      await tx.case.update({
+        where: { id: caseId },
+        data: { totalPlotAreaSqmt: parcels.length ? parcels.reduce((s, p) => s.plus(p.areaSqmt), new Prisma.Decimal(0)) : null },
+      })
     }
     // Only replace floors when the client sent the list (older clients omit it).
     if (floorsIn) {

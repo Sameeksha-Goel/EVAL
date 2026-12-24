@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useRef } from "react"
+import { FIRM_ACRE_SQMT } from "@/lib/valuation/acre"
 
 interface LineItem {
   id: number
@@ -56,7 +57,17 @@ export interface MapDetails {
   compounded_map_date: string
   map_authority: string
   date_valuation: string
+  owner_mobile: string
 }
+
+/** One khasra row of the report's Section II item 8 table. Area entered in acres. */
+export interface ParcelRow {
+  deedNo: string
+  owner: string
+  khasraNo: string
+  acres: string
+}
+type ParcelFormRow = ParcelRow & { id: number }
 
 interface InitialInputs {
   land_circle_rate: number | null
@@ -116,6 +127,7 @@ interface Props {
   initialResults: ResultsDisplay | null
   initialDetail: DetailResults | null
   initialMap: MapDetails
+  initialParcels: ParcelRow[]
   initialNetPlotArea: number | null
   initialFloors: FloorRow[]
   floorsArePrefilled: boolean
@@ -248,6 +260,77 @@ function DynamicList({
 
 const FLOOR_LABELS = ["Basement", "G.F.", "F.F.", "S.F.", "T.F.", "Terrace / Mumty"]
 
+function ParcelsEditor({
+  rows,
+  setRows,
+  counterRef,
+}: {
+  rows: ParcelFormRow[]
+  setRows: (rows: ParcelFormRow[]) => void
+  counterRef: React.MutableRefObject<number>
+}) {
+  const cell =
+    "w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent"
+  const sqmt = (acres: string) => {
+    const a = parseFloat(acres)
+    return Number.isNaN(a) ? "—" : (Math.round(a * FIRM_ACRE_SQMT * 10000) / 10000).toLocaleString("en-IN", { maximumFractionDigits: 4 })
+  }
+  const totalAcres = rows.reduce((s, r) => s + (parseFloat(r.acres) || 0), 0)
+  function update(id: number, field: keyof ParcelRow, val: string) {
+    setRows(rows.map((r) => (r.id === id ? { ...r, [field]: val } : r)))
+  }
+  function add() {
+    counterRef.current += 1
+    const last = rows[rows.length - 1]
+    // New row usually belongs to the same deed/owner as the one above.
+    setRows([...rows, { id: counterRef.current, deedNo: last?.deedNo ?? "", owner: last?.owner ?? "", khasraNo: "", acres: "" }])
+  }
+
+  return (
+    <div className="rounded-lg border bg-white p-5 shadow-sm">
+      <h2 className="text-sm font-semibold text-gray-900 mb-1">Land Parcels (Khasra)</h2>
+      <p className="text-xs text-gray-500 mb-3">
+        One row per khasra. Rows with the same deed no. are grouped in the report. Sq. Mt. = acres × {FIRM_ACRE_SQMT}.
+      </p>
+      <div className="grid grid-cols-[0.8fr_1.4fr_0.9fr_0.7fr_0.9fr_auto] gap-2 text-xs font-medium text-gray-600 mb-1">
+        <span>Sale deed no.</span>
+        <span>Owner</span>
+        <span>Khasra no.</span>
+        <span>Acres</span>
+        <span>Sq. Mt.</span>
+        <span />
+      </div>
+      <div className="space-y-2">
+        {rows.map((r) => (
+          <div key={r.id} className="grid grid-cols-[0.8fr_1.4fr_0.9fr_0.7fr_0.9fr_auto] gap-2 items-center">
+            <input value={r.deedNo} onChange={(e) => update(r.id, "deedNo", e.target.value)} className={cell} />
+            <input value={r.owner} onChange={(e) => update(r.id, "owner", e.target.value)} className={cell} />
+            <input value={r.khasraNo} onChange={(e) => update(r.id, "khasraNo", e.target.value)} className={cell} />
+            <input type="number" value={r.acres} onChange={(e) => update(r.id, "acres", e.target.value)} className={cell} />
+            <span className="text-sm text-gray-700">{sqmt(r.acres)}</span>
+            <button type="button" onClick={() => setRows(rows.filter((x) => x.id !== r.id))} className="text-xs text-red-500 hover:text-red-700 px-1 py-1">
+              ✕
+            </button>
+          </div>
+        ))}
+        {rows.length === 0 && <p className="text-xs text-gray-400">No parcels — the report&apos;s khasra table stays empty.</p>}
+        {rows.length > 0 && (
+          <p className="text-xs text-gray-600">
+            Total: {Math.round(totalAcres * 10000) / 10000} acres = {sqmt(String(totalAcres))} Sq. Mt. (as per deeds)
+          </p>
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={add}
+        className="mt-3 text-xs font-medium text-gray-700 border border-gray-300 rounded-md px-3 py-1.5 hover:bg-gray-50 transition-colors"
+      >
+        + Add khasra
+      </button>
+    </div>
+  )
+}
+
 function FloorsEditor({
   rows,
   setRows,
@@ -349,6 +432,7 @@ export function ValuationForm({
   initialResults,
   initialDetail,
   initialMap,
+  initialParcels,
   initialNetPlotArea,
   initialFloors,
   floorsArePrefilled,
@@ -357,6 +441,7 @@ export function ValuationForm({
   const counter = useRef(100)
   const [netPlotArea, setNetPlotArea] = useState<string>(toStr(initialNetPlotArea))
   const [map, setMap] = useState<MapDetails>(initialMap)
+  const [parcelRows, setParcelRows] = useState<ParcelFormRow[]>(() => initialParcels.map((p, i) => ({ ...p, id: i })))
   const setMapField = (k: keyof MapDetails) => (v: string) => setMap((m) => ({ ...m, [k]: v }))
   // With a map area, net = map area - road widening (server recomputes exactly).
   const mapAreaNum = parseFloat(map.map_plot_area_sqmt)
@@ -425,6 +510,7 @@ export function ValuationForm({
         circle_rate_locality: form.circle_rate_locality,
         tin_shed_circle_rate: parseNum(form.tin_shed_circle_rate),
         ...map,
+        parcels: parcelRows.map(({ deedNo, owner, khasraNo, acres }) => ({ deedNo, owner, khasraNo, acres: parseNum(acres) })),
         adopted_land_rate: parseNum(form.adopted_land_rate),
         market_rate_basis: form.market_rate_basis || null,
         construction_circle_rate: parseNum(form.construction_circle_rate),
@@ -513,7 +599,7 @@ export function ValuationForm({
 
       {/* Card 0 — Plot area & map details (report items II.8-10, III.2-3, IV.17) */}
       <div className="rounded-lg border bg-white p-5 shadow-sm">
-        <h2 className="text-sm font-semibold text-gray-900 mb-1">Plot Area &amp; Map Details</h2>
+        <h2 className="text-sm font-semibold text-gray-900 mb-1">Plot Area, Map &amp; Report Details</h2>
         <p className="text-xs text-gray-500 mb-4">Prefilled from the map extraction where available. Check against the drawing.</p>
         <div className="grid grid-cols-2 gap-4">
           {numInput("Plot area as per map (Sq. Mt.)", map.map_plot_area_sqmt, setMapField("map_plot_area_sqmt"), "before road widening")}
@@ -523,6 +609,7 @@ export function ValuationForm({
           {textInput("Compounded map no.", map.compounded_map_no, setMapField("compounded_map_no"))}
           {textInput("Compounded map date", map.compounded_map_date, setMapField("compounded_map_date"))}
           {textInput("Map issuing authority", map.map_authority, setMapField("map_authority"))}
+          {textInput("Owner mobile no(s).", map.owner_mobile, setMapField("owner_mobile"))}
           <div>
             <label className="block text-xs font-medium text-gray-600 mb-1">Date of valuation</label>
             <input
@@ -534,6 +621,8 @@ export function ValuationForm({
           </div>
         </div>
       </div>
+
+      <ParcelsEditor rows={parcelRows} setRows={setParcelRows} counterRef={counter} />
 
       {/* Card 1 — Land Valuation */}
       <div className="rounded-lg border bg-white p-5 shadow-sm">

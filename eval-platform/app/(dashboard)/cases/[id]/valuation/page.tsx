@@ -2,6 +2,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/db/prisma"
 import Link from "next/link"
 import { ValuationForm, type DetailResults } from "@/components/valuation/valuation-form"
+import { FIRM_ACRE_SQMT } from "@/lib/valuation/acre"
 
 /** Extracted fields (map drawing / map certificate) that prefill the map details card. */
 const MAP_FIELDS = [
@@ -55,6 +56,7 @@ export default async function ValuationPage({
       compounded_map_date: true,
       map_authority: true,
       date_valuation: true,
+      owner_mobile: true,
       firm: { select: { settings: { select: { realisablePct: true, distressPct: true } } } },
     },
   })
@@ -70,7 +72,7 @@ export default async function ValuationPage({
     )
   }
 
-  const [siteVisit, inputs, dbResults, savedFloors, mapFields] = await Promise.all([
+  const [siteVisit, inputs, dbResults, savedFloors, mapFields, parcels] = await Promise.all([
     prisma.siteVisit.findFirst({
       where: { case_id: caseId },
       select: {
@@ -93,7 +95,14 @@ export default async function ValuationPage({
       where: { case_id: caseId, field_name: { in: MAP_FIELDS } },
       select: { field_name: true, field_value: true, verified_value: true },
     }),
+    prisma.landParcel.findMany({ where: { caseId }, orderBy: { sortOrder: "asc" } }),
   ])
+  const initialParcels = parcels.map((p) => ({
+    deedNo: p.deedNo ?? "",
+    owner: p.ownerNames.join(" & "),
+    khasraNo: p.khasraNo ?? p.plotNo ?? "",
+    acres: p.areaUnit === "acre" ? p.areaValue.toString() : (p.areaSqmt.toNumber() / FIRM_ACRE_SQMT).toFixed(4),
+  }))
 
   // Map details: saved case value first, else what extraction read (reviewed value wins).
   const ex = (name: string) => {
@@ -111,6 +120,7 @@ export default async function ValuationPage({
     compounded_map_date: c.compounded_map_date ?? dot(ex("compounded_map_date")),
     map_authority: c.map_authority ?? ex("authority_name"),
     date_valuation: c.date_valuation ? c.date_valuation.toISOString().slice(0, 10) : "",
+    owner_mobile: c.owner_mobile ?? "",
   }
 
   // Engine reads BuildingFloor rows. Until a case has some, pre-fill from the
@@ -202,6 +212,7 @@ export default async function ValuationPage({
         caseNumber={c.case_number}
         initialDetail={dbResults ? detailFromSnapshot(dbResults.calculation_inputs) : null}
         initialMap={initialMap}
+        initialParcels={initialParcels}
         initialNetPlotArea={c.netPlotAreaSqmt?.toNumber() ?? c.area_sqmt ?? null}
         initialFloors={initialFloors}
         floorsArePrefilled={floorsArePrefilled}

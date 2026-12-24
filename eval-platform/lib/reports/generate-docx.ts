@@ -4,6 +4,7 @@ import fs from "fs"
 import path from "path"
 import { prisma } from "@/lib/db/prisma"
 import { downloadFileBuffer } from "@/lib/storage/s3"
+import { FIRM_ACRE_SQMT } from "@/lib/valuation/acre"
 import { numberToIndianWords, formatDate } from "@/lib/reports/generate-html"
 
 // Firm's own report format (Sections I–XIV + Declaration + Format F), built from a real signed report.
@@ -21,7 +22,40 @@ const NATURE: Record<string, string> = {
 }
 const PURPOSE: Record<string, string> = { housing_loan: "Housing Loan", cc_limit: "C.C. limit", lap: "Loan Against Property" }
 const STOREYS = ["", "Single", "Two", "Three", "Four", "Five", "Six"]
-const SQMT_PER_ACRE = 4046.856
+/** Areas as the firm prints them: Indian grouping, up to 4 decimals (5,058.575 / 526.0918). */
+const sqm = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 4 })
+const acre = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 5 })
+const ROMAN = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"]
+
+/**
+ * Section II item 8 khasra table. Consecutive rows of the same deed form one
+ * group: S.N., deed no. and owner print on the group's first row only.
+ */
+export function parcelTable(parcels: { deedNo: string; owner: string; khasra: string; acres: number; sqmt: number }[]) {
+  let group = -1
+  const rows = parcels.map((p, i) => {
+    const first = i === 0 || p.deedNo !== parcels[i - 1].deedNo || !p.deedNo
+    if (first) group += 1
+    return {
+      sn: first ? `(${ROMAN[group] ?? group + 1}).` : "",
+      deed_no: first ? p.deedNo : "",
+      owner: first ? p.owner : "",
+      khasra: p.khasra,
+      area_acre: acre(p.acres),
+      area_sqmt: sqm(p.sqmt),
+    }
+  })
+  const totalSqmt = parcels.reduce((s, p) => s + p.sqmt, 0)
+  const totalAcres = parcels.reduce((s, p) => s + p.acres, 0)
+  return { rows, totalSqmt, totalAcre: parcels.length ? acre(totalAcres) : "", totalSqmtText: parcels.length ? sqm(totalSqmt) : "" }
+}
+
+/** X.12 / X.13 / XI.02: the valuer's note if given, else Yes-wording / "No"; unanswered = "—". */
+export function siteFlag(answer: boolean | null | undefined, note: string | null | undefined, yesText: string): string {
+  if (note?.trim()) return note.trim()
+  if (answer == null) return "—"
+  return answer ? yesText : "No"
+}
 
 /** Shape of ValuationResult.calculation_inputs written by lib/valuation/adapter (Decimals as strings). */
 type Snapshot = {
@@ -80,7 +114,7 @@ export function plotAreaLines(a: { deedArea: number; mapArea: number; roadWideni
     )
   const gross = a.mapArea || a.net + a.roadWidening
   return {
-    area_deeds_line: a.deedArea ? `${inr(a.deedArea)} Sqmt.  (As per deeds)` : "",
+    area_deeds_line: a.deedArea ? `${sqm(a.deedArea)} Sqmt.  (As per deeds)` : "",
     area_map_line: a.mapArea ? `${inr(a.mapArea)} Sqmt.    (As per ${a.compounded ? "compounded map" : "map"})` : "",
     road_widening_area: a.roadWidening ? `${inr(a.roadWidening)} Sqmt.` : "Nil",
     net_area_working: a.roadWidening ? `${inr(gross)} – ${inr(a.roadWidening)} = ${inr(a.net)} Sqmt.` : `${inr(a.net)} Sqmt.`,
@@ -172,19 +206,16 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
   const net = Number(input.netPlotAreaSqmt)
   const roadWidening = Number(c.roadWideningDeductionSqmt ?? 0)
   const mapArea = Number(c.mapPlotAreaSqmt ?? 0)
-  const parcelRows = parcels.map((p, i) => {
-    const sqmt = Number(p.areaSqmt)
-    return {
-      sn: `(${["i", "ii", "iii", "iv", "v", "vi", "vii", "viii"][i] ?? i + 1})`,
-      deed_no: "",
+  const parcelTbl = parcelTable(
+    parcels.map((p) => ({
+      deedNo: p.deedNo ?? "",
       owner: p.ownerNames.join(" & "),
       khasra: p.khasraNo ?? p.plotNo ?? "",
-      area_acre: (sqmt / SQMT_PER_ACRE).toFixed(2),
-      area_sqmt: inr(sqmt),
-      sqmt,
-    }
-  })
-  const parcelsTotal = parcelRows.reduce((s, p) => s + p.sqmt, 0)
+      acres: p.areaUnit === "acre" ? Number(p.areaValue) : Number(p.areaSqmt) / FIRM_ACRE_SQMT,
+      sqmt: Number(p.areaSqmt),
+    })),
+  )
+  const parcelsTotal = parcelTbl.totalSqmt
   const deedArea = parcelsTotal || Number(c.totalPlotAreaSqmt ?? 0) || Number(get("area_sqmt")) || 0
 
   // Building
@@ -269,7 +300,7 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
     date_appointment: formatDate(c.date_received),
     deeds_text: deedsText,
     owner_full: ownerFull,
-    owner_mobile_line: "",
+    owner_mobile_line: c.owner_mobile ? `Mobile No. ${c.owner_mobile}` : "",
     account_name: account,
     account_clause: account ? ` On account of ${account}` : "",
     bank_full: [c.bank_name, c.bank_branch].filter(Boolean).join(", ") + ".",
@@ -288,9 +319,9 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
 
     ...plotAreaLines({ deedArea, mapArea, roadWidening, net, compounded: !!(c.compounded_map_no ?? get("compounded_map_no")) }),
     net_area: inr(net),
-    parcels: parcelRows,
-    parcels_total_acre: parcelsTotal ? (parcelsTotal / SQMT_PER_ACRE).toFixed(2) : "",
-    parcels_total_sqmt: parcelsTotal ? inr(parcelsTotal) : "",
+    parcels: parcelTbl.rows,
+    parcels_total_acre: parcelTbl.totalAcre,
+    parcels_total_sqmt: parcelTbl.totalSqmtText,
     survey_no: c.plot_number ? `${get("khata_number") ? "Khasra" : "Plot"} No. ${c.plot_number}` : "—",
 
     abutting_road_text: road ? `Abutting on ${road}` : "—",
@@ -325,10 +356,9 @@ export async function generateDocxReport(caseId: string): Promise<Buffer> {
     age_text: age != null ? `${age} Years (Residual age ${totalLife - age} years)` : "—",
     total_life: totalLife,
     common_facilities: yes(sv?.water_pump || sv?.has_lift),
-    // ponytail: no site-visit fields for these yet; valuer fills them in Word.
-    air_conditioning: "—",
-    fire_fighting: "—",
-    rain_water: "—",
+    air_conditioning: siteFlag(sv?.air_conditioning, sv?.air_conditioning_note, "Yes"),
+    fire_fighting: siteFlag(sv?.fire_fighting, sv?.fire_fighting_note, "Fire fighting system is installed."),
+    rain_water: siteFlag(sv?.rain_water_harvesting, sv?.rain_water_note, "Rain water harvesting tank is constructed."),
 
     // Row label is the locality only; circle_rate_ref is an internal note and is not printed.
     circle_rate_line: `${vi?.circle_rate_locality || "Guideline rate"}  :  ${circleWorking}`,

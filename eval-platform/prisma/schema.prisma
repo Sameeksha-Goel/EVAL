@@ -115,6 +115,8 @@ model Case {
   compounded_map_date        String?
   /// Report item III.3, e.g. "Moradabad Development Authority".
   map_authority              String?
+  /// Report item IV.02, printed as "Mobile No. ...". Free text, may hold several numbers.
+  owner_mobile               String?
   adoptedExtentSqmt          Decimal?       @db.Decimal(14, 4)
   adoptedExtentSource        AdoptedSource?
 
@@ -262,6 +264,13 @@ model SiteVisit {
   faces_colony_road   Boolean?
   park_adjacent       Boolean?
   has_lift            Boolean?
+  // Report X.12 / X.13 / XI.02: Yes/No + optional wording printed instead of the default
+  air_conditioning       Boolean?
+  air_conditioning_note  String?
+  fire_fighting          Boolean?
+  fire_fighting_note     String?
+  rain_water_harvesting  Boolean?
+  rain_water_note        String?
   status              SiteVisitStatus @default(pending)
   field_notes         String?
   created_at          DateTime        @default(now())
@@ -419,6 +428,8 @@ model LandParcel {
   caseId           String
   sourceDocumentId String?
   sortOrder        Int       @default(0)
+  /// Sale deed serial no. this khasra was bought under (report Section II item 8 table).
+  deedNo           String?
   khasraNo         String?
   plotNo           String?
   ownerNames       String[]

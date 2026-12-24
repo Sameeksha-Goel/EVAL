@@ -110,6 +110,12 @@ export default async function SiteVisitPage({
     faces_main_road: visit.faces_main_road,
     faces_colony_road: visit.faces_colony_road,
     park_adjacent: visit.park_adjacent,
+    air_conditioning: visit.air_conditioning,
+    air_conditioning_note: visit.air_conditioning_note,
+    fire_fighting: visit.fire_fighting,
+    fire_fighting_note: visit.fire_fighting_note,
+    rain_water_harvesting: visit.rain_water_harvesting,
+    rain_water_note: visit.rain_water_note,
     field_notes: visit.field_notes,
   }
 

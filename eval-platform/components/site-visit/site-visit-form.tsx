@@ -90,6 +90,12 @@ interface SiteVisitData {
   faces_main_road: boolean | null
   faces_colony_road: boolean | null
   park_adjacent: boolean | null
+  air_conditioning: boolean | null
+  air_conditioning_note: string | null
+  fire_fighting: boolean | null
+  fire_fighting_note: string | null
+  rain_water_harvesting: boolean | null
+  rain_water_note: string | null
   field_notes: string | null
 }
 
@@ -533,6 +539,12 @@ export function SiteVisitForm({ visit, caseId, propertyNature }: Props) {
           {row("WC Count", numInput("wc_count"))}
           {row("Washbasin Count", numInput("washbasin_count"))}
           {row("Water Pump", yesNo("water_pump"))}
+          {row("Air-Conditioning", yesNo("air_conditioning"))}
+          {row("Air-Conditioning Note", textInput("air_conditioning_note", "optional, printed instead of Yes/No"))}
+          {row("Fire-Fighting", yesNo("fire_fighting"))}
+          {row("Fire-Fighting Note", textInput("fire_fighting_note", "optional, e.g. Fire fighting system is installed."))}
+          {row("Rain-Water Harvesting", yesNo("rain_water_harvesting"))}
+          {row("Rain-Water Harvesting Note", textInput("rain_water_note", "optional, e.g. Rain water harvesting tank is constructed."))}
         </div>
       ))}
 
